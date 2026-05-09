@@ -1,0 +1,6 @@
+build/
+tasm/
+*.obj
+*.res
+*.exe
+!orig/*.exe

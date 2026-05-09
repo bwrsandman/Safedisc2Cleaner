@@ -1,0 +1,35 @@
+name: Rebuild & Verify
+
+on:
+  push:
+    branches: [original_v1.2]
+  pull_request:
+    branches: [original_v1.2]
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q wine wine32 upx python3
+
+      - name: Download TASM 5.0
+        run: |
+          curl -L https://github.com/qb40/tasm/releases/download/1.0.0/tasm.zip \
+               -o tasm.zip
+          unzip -q tasm.zip -d tasm
+
+      - name: Build and verify
+        run: python3 build.py --tasm tasm
+
+      - name: Upload rebuilt exe
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rebuilt-exe
+          path: build/rebuilt.exe
