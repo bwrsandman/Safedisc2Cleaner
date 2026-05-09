@@ -9,12 +9,30 @@ Byte-for-byte reassembly of SafeDisc2Cleaner v1.2 (2001–2003, r!sc / waste_me 
 ## Directory layout
 
 ```
-orig/     Packed original exe (UPX)
-src/      TASM source
-res/      Resource sources (.rc, .bmp, .ico)
-scripts/  make_asm.py — RE tool: ndisasm output → TASM (used to bootstrap src/)
-build/    Build artifacts (gitignored)
-build.py  Cross-platform build + verify script
+orig/                       Packed original exe (UPX)
+res/                        Resource sources (.rc, .bmp, .ico)
+scripts/                    make_asm.py — RE tool: ndisasm output → TASM
+build/                      Build artifacts (gitignored)
+build.py                    Cross-platform build + verify script
+src/
+  winmain.asm               Root file (TASM entry point): model, externs, segment
+                            declarations, includes all other units, WinMain +
+                            dialog proc + UI helper, END WinMain
+  entry.asm                 L_start: launch child process via CreateProcessA
+  pe_scan.asm               PE section reader + XOR decrypt utilities
+  inject_phase1.asm         Injection phase 1: section scan, import table build
+  file_write.asm            File write + thread context wait loop
+  big_decrypt.asm           Large XOR decryption block (shellcode key setup)
+  pe_loader.asm             PE loading with stack-frame functions
+  import_parse.asm          Import table parsing
+  import_resolve.asm        Import resolution
+  relocations.asm           Relocation and fixup
+  patches.asm               SafeDisc-specific patches + error handlers
+  data/
+    shellcode.asm           Raw shellcode blobs injected into target process
+    big_table.asm           Large encrypted data table
+    strings.asm             String data, config bytes, small values
+    variables.asm           BSS arrays and working variables
 ```
 
 ## Known binary matches

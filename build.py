@@ -25,10 +25,10 @@ BUILD = os.path.join(ROOT, 'build')
 IS_WIN = platform.system() == 'Windows'
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
-def run_tasm(tasm_root, exe_name, *args):
+def run_tasm(tasm_root, exe_name, *args, cwd=None):
     exe = os.path.join(tasm_root, 'BIN', exe_name)
     cmd = [exe] + list(args) if IS_WIN else ['wine', exe] + list(args)
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
     lines = [l for l in (r.stdout + r.stderr).splitlines()
              if not (l.startswith('00') and ':fixme:' in l)]
     return r.returncode, '\n'.join(lines)
@@ -70,9 +70,11 @@ def step_unpack():
 
 def step_assemble(tasm_root):
     print('[2/4] Assembling...')
-    asm = os.path.join(ROOT, 'src', 'safedisc2cleaner.asm')
+    src_dir = os.path.join(ROOT, 'src')
+    asm = os.path.join(src_dir, 'winmain.asm')
     obj = os.path.join(BUILD, 'safedisc2cleaner.obj')
-    rc, out = run_tasm(tasm_root, 'TASM32.EXE', '/ml', '/m5', to_win(asm), to_win(obj))
+    rc, out = run_tasm(tasm_root, 'TASM32.EXE', '/ml', '/m5', to_win(asm), to_win(obj),
+                       cwd=src_dir)
     for l in out.splitlines():
         if any(k in l for k in ('Error', 'Warning', 'Passes')):
             print(' ', l)
