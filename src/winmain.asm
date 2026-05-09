@@ -211,7 +211,9 @@ DATA SEGMENT PARA PUBLIC USE32 "DATA"
 
 INCLUDE data\shellcode.asm
 INCLUDE data\big_table.asm
+INCLUDE data\patches_data.asm
 INCLUDE data\strings.asm
+INCLUDE data\openfilename_data.asm
 INCLUDE data\variables.asm
 
 DATA ENDS

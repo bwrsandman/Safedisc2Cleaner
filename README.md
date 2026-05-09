@@ -31,8 +31,10 @@ src/
   data/
     shellcode.asm           Raw shellcode blobs injected into target process
     big_table.asm           Large encrypted data table
-    strings.asm             String data, config bytes, small values
-    variables.asm           BSS arrays and working variables
+    patches_data.asm        Patch byte templates written into target process
+    strings.asm             Null-terminated strings
+    openfilename_data.asm   OPENFILENAME struct instance + zeroed buffers
+    variables.asm           BSS: all uninitialized working buffers
 ```
 
 ## Known binary matches
