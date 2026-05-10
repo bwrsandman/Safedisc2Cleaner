@@ -173,6 +173,7 @@ def main():
     ap.add_argument('--verify-only', action='store_true',
                     help='Skip build; only verify existing build/rebuilt.exe')
     args = ap.parse_args()
+    args.tasm = os.path.abspath(args.tasm)
 
     os.makedirs(BUILD, exist_ok=True)
 

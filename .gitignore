@@ -1,6 +1,10 @@
+__pycache__/
 build/
 tasm/
+memory.md
 *.obj
 *.res
 *.exe
+*.img
+*.zip
 !orig/*.exe
