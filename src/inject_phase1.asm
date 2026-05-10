@@ -1,221 +1,221 @@
-L_0040164B:
+gather_api_info:
 	pusha
-	mov	eax, offset L_0040FA37
-	call	L_0040A108
+	mov	eax, offset sz_status_gathering_info
+	call	set_status_text
 	popa
-	mov	eax, [L_004198F8]
-	mov	[L_00419BF0], eax
-	mov	dword ptr [L_00419BFC], 0h
+	mov	eax, [api_node_va]
+	mov	[api_chain_head], eax
+	mov	dword ptr [api_count], 0h
 	mov	dword ptr [L_00410552], 0h
-L_00401675:
-	inc	dword ptr [L_00419BFC]
-	mov	eax, [L_004198F8]
-	add	eax, [L_00419BC4]
+gai_loop:
+	inc	dword ptr [api_count]
+	mov	eax, [api_node_va]
+	add	eax, [image_base]
 	push	dword ptr 0h
 	push	dword ptr 190h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	call	L_004014B0
+	call	xor_decrypt_struct
 	cmp	dword ptr [L_00410556], 0h
-	jnz	L_004016C6
+	jnz	gai_store
 	pusha
 	mov	edi, [L_0041055A]
-	mov	esi, offset L_0041A31C
+	mov	esi, offset api_struct
 	mov	ecx, 80h
 	rep	movsb
 	mov	[L_0041055A], edi
 	popa
-L_004016C6:
-	mov	eax, [L_0041A324]
-	mov	[L_00419904], eax
-	mov	eax, [L_0041A350]
-	mov	ebx, [L_0041A374]
-	mov	[L_004198FC], eax
-	mov	[L_00419900], ebx
-	call	L_00401316
+gai_store:
+	mov	eax, [api_s_next]
+	mov	[next_api_va], eax
+	mov	eax, [api_va]
+	mov	ebx, [api_entry_sz3]
+	mov	[api_entry_va], eax
+	mov	[api_entry_size], ebx
+	call	rva_to_fileofs
 	mov	eax, edx
 	cmp	word ptr [eax], 0B850h
-	jz	L_00401729
+	jz	gai_next
 	cmp	word ptr [eax], 0BB53h
-	jz	L_00401729
+	jz	gai_next
 	cmp	word ptr [eax], 0B951h
-	jz	L_00401729
+	jz	gai_next
 	cmp	word ptr [eax], 0BA52h
-	jz	L_00401729
+	jz	gai_next
 	cmp	byte ptr [eax], 0E9h
-	jz	L_00401729
+	jz	gai_next
 	cmp	byte ptr [eax], 68h
-	jz	L_00401729
-	mov	eax, [L_00419BFC]
+	jz	gai_next
+	mov	eax, [api_count]
 	mov	ebx, [L_0041055E]
 	mov	[ebx], eax
 	add	ebx, 4h
 	mov	[L_0041055E], ebx
-L_00401729:
+gai_next:
 	mov	dword ptr [L_00410556], 1h
-	mov	eax, [L_00419904]
+	mov	eax, [next_api_va]
 	test	eax, eax
-	jz	L_00401746
-	mov	[L_004198F8], eax
-	jmp	L_00401675
-L_00401746:
-	mov	eax, [L_00419BFC]
+	jz	gai_done
+	mov	[api_node_va], eax
+	jmp	gai_loop
+gai_done:
+	mov	eax, [api_count]
 	add	eax, 0AD2D0000h
-	mov	edi, [L_00419BD0]
+	mov	edi, [pPEHdr]
 	mov	[edi-4h], eax
 	xor	eax, eax
 	mov	ebx, [L_0041055E]
 	mov	[ebx], eax
-	mov	ebx, offset L_00419C14
+	mov	ebx, offset buf_dec_ptrs
 	mov	[L_0041055E], ebx
 	pusha
-	mov	dword ptr [L_00419C0C], 1h
-	push	dword ptr [L_00419BFC]
-	push	dword ptr [L_00419C0C]
-	push	offset L_0040F583
-	push	offset L_0040FAE9
+	mov	dword ptr [api_proc_idx], 1h
+	push	dword ptr [api_count]
+	push	dword ptr [api_proc_idx]
+	push	offset fmt_progress
+	push	offset buf_api_status
 	call	_wsprintfA
 	xor	eax, eax
-	mov	[L_00419C0C], eax
-	mov	eax, offset L_0040FAD5
-	call	L_0040A108
+	mov	[api_proc_idx], eax
+	mov	eax, offset sz_decrypting_api
+	call	set_status_text
 	popa
-	mov	eax, [L_00419E1C]
-	mov	[L_00419904], eax
-	mov	eax, [L_00419E48]
-	mov	ebx, [L_00419E6C]
+	mov	eax, [buf_chain_node1]
+	mov	[next_api_va], eax
+	mov	eax, [buf_chain_node2]
+	mov	ebx, [buf_chain_data]
 	mov	[L_0040F3E8], eax
-	mov	[L_004198FC], eax
-	mov	[L_00419BF4], eax
-	mov	[L_00419900], ebx
-	mov	[L_00419BF8], ebx
-	mov	eax, [L_00419BE0]
+	mov	[api_entry_va], eax
+	mov	[dw_bf4], eax
+	mov	[api_entry_size], ebx
+	mov	[dw_bf8], ebx
+	mov	eax, [proc_loader_va]
 	mov	[L_0040F3E3], eax
-	mov	eax, [L_00419C14]
+	mov	eax, [buf_dec_ptrs]
 	cmp	eax, 1h
-	jz	L_0040195D
-	mov	eax, [L_00419BE4]
-	add	eax, [L_00419F14]
+	jz	gai_api_warn
+	mov	eax, [safedisc_base]
+	add	eax, [proc_sd_off1]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CF
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BE4]
-	add	eax, [L_00419F18]
+	mov	eax, [safedisc_base]
+	add	eax, [proc_sd_off2]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 0Dh
 	push	offset L_0040F3E2
-	push	dword ptr [L_00419BDC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [proc_ep_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-L_00401848:
+gai_wait_api_ep:
 	push	dword ptr 1h
 	call	Sleep
-	push	offset L_00419F1C
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E14
-	mov	eax, [L_00419FD4]
-	mov	ebx, [L_00419BE4]
-	add	ebx, [L_00419F18]
+	jz	err_decrypt_api
+	mov	eax, [ctx_eip]
+	mov	ebx, [safedisc_base]
+	add	ebx, [proc_sd_off2]
 	cmp	eax, ebx
-	jz	L_0040187E
-	jmp	L_00401848
-L_0040187E:
-	mov	eax, [L_00419FE0]
+	jz	gai_api_ep_hit
+	jmp	gai_wait_api_ep
+gai_api_ep_hit:
+	mov	eax, [ctx_esp_area]
 	push	dword ptr 0h
 	push	dword ptr 8h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	eax, [L_0041A320]
-	cmp	eax, [L_004198FC]
-	jz	L_004018C7
-	mov	eax, [L_00419BE4]
-	add	eax, [L_00419F14]
-	mov	[L_00419FD4], eax
-	push	offset L_00419F1C
+	mov	eax, [api_s_field1]
+	cmp	eax, [api_entry_va]
+	jz	gai_api_read
+	mov	eax, [safedisc_base]
+	add	eax, [proc_sd_off1]
+	mov	[ctx_eip], eax
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	SetThreadContext
-	jmp	L_00401848
-L_004018C7:
-	call	L_00401316
+	jmp	gai_wait_api_ep
+gai_api_read:
+	call	rva_to_fileofs
 	push	dword ptr 0h
-	push	dword ptr [L_00419900]
+	push	dword ptr [api_entry_size]
 	push	edx
-	push	dword ptr [L_004198FC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [api_entry_va]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 7h
 	push	offset L_0040F3D1
-	push	dword ptr [L_004198FC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [api_entry_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BE4]
-	add	eax, [L_00419F18]
+	mov	eax, [safedisc_base]
+	add	eax, [proc_sd_off2]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CF
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-L_00401920:
-	inc	dword ptr [L_00419C0C]
+gai_api_next:
+	inc	dword ptr [api_proc_idx]
 	mov	dword ptr [L_0041054A], 0h
-	mov	eax, [L_00419904]
+	mov	eax, [next_api_va]
 	test	eax, eax
-	jz	L_00408E7E
+	jz	rebuild_exe_e
 	xor	eax, eax
-	mov	[L_004198F8], eax
+	mov	[api_node_va], eax
 	push	dword ptr 30h
 	call	Sleep
-	cmp	dword ptr [L_00419F14], 27C16h
-	jz	L_00401E67
-	jmp	L_00401995
-L_0040195D:
+	cmp	dword ptr [proc_sd_off1], 27C16h
+	jz	gai_new_proc_v2
+	jmp	gai_new_proc_v1
+gai_api_warn:
 	push	dword ptr 0h
 	push	dword ptr 7h
 	push	offset L_0040F3D1
-	push	dword ptr [L_00419BDC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [proc_ep_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	add	dword ptr [L_0041055E], 4h
 	pusha
 	push	dword ptr 0h
-	push	offset L_0040FC14
-	push	offset L_00410330
+	push	offset sz_app_title
+	push	offset sz_err_dec_piece
 	push	dword ptr 0h
 	call	MessageBoxA
 	popa
-	jmp	L_00401920
-L_00401995:
+	jmp	gai_api_next
+gai_new_proc_v1:
 	mov	dword ptr [L_0040F477], 66000h
 	pusha
-	inc	dword ptr [L_00419C0C]
-	push	dword ptr [L_00419BFC]
-	push	dword ptr [L_00419C0C]
-	push	offset L_0040F583
-	push	offset L_0040FAE9
+	inc	dword ptr [api_proc_idx]
+	push	dword ptr [api_count]
+	push	dword ptr [api_proc_idx]
+	push	offset fmt_progress
+	push	offset buf_api_status
 	call	_wsprintfA
-	dec	dword ptr [L_00419C0C]
-	mov	eax, offset L_0040FAD5
-	call	L_0040A108
+	dec	dword ptr [api_proc_idx]
+	mov	eax, offset sz_decrypting_api
+	call	set_status_text
 	popa
-	push	offset L_004105B0
-	push	offset L_00410568
+	push	offset process_info
+	push	offset startup_info
 	push	dword ptr 0h
 	push	dword ptr 0h
 	push	dword ptr 4h
@@ -223,297 +223,297 @@ L_00401995:
 	push	dword ptr 0h
 	push	dword ptr 0h
 	push	dword ptr 0h
-	push	offset L_00419940
+	push	offset sz_target_path
 	call	CreateProcessA
-	mov	eax, [L_00419BC8]
+	mov	eax, [ep_byte]
 	sub	eax, 52h
 	push	dword ptr 0h
 	push	dword ptr 1000h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	edi, offset L_0041A31C
+	mov	edi, offset api_struct
 	mov	ecx, 0F2h
 	mov	eax, [edi+ecx]
-	mov	ebx, [L_00419BC8]
+	mov	ebx, [ep_byte]
 	sub	ebx, 52h
 	lea	ebx, [ecx+ebx+4h]
 	add	ebx, eax
-	mov	[L_00419BE0], ebx
+	mov	[proc_loader_va], ebx
 	dec	ecx
-	add	ecx, [L_00419BC8]
+	add	ecx, [ep_byte]
 	sub	ecx, 52h
-	mov	[L_00419BDC], ecx
+	mov	[proc_ep_va], ecx
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	ecx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BC8]
+	mov	eax, [ep_byte]
 	sub	eax, 52h
 	add	eax, 0E43h
-	mov	[L_004198F4], eax
+	mov	[cur_bp_va], eax
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr [L_004105B4]
 	call	ResumeThread
-L_00401A8D:
-	push	offset L_00419F1C
+gnp1_wait_ep1:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E22
-	mov	eax, [L_00419FD4]
-	cmp	eax, [L_004198F4]
-	jz	L_00401ABE
+	jz	err_main_dll
+	mov	eax, [ctx_eip]
+	cmp	eax, [cur_bp_va]
+	jz	gnp1_ep1_hit
 	push	dword ptr 100h
 	call	Sleep
-	jmp	L_00401A8D
-L_00401ABE:
-	mov	ebx, [L_00419FCC]
-	mov	[L_00419BE4], ebx
+	jmp	gnp1_wait_ep1
+gnp1_ep1_hit:
+	mov	ebx, [ctx_eax]
+	mov	[safedisc_base], ebx
 	add	ebx, 5327h
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	esi, [L_00419BE4]
+	mov	esi, [safedisc_base]
 	lea	eax, [esi+24CF8h]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3F0
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	lea	eax, [esi+25209h]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3F0
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	lea	eax, [esi+252F5h]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3F0
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3EE
-	push	dword ptr [L_004198F4]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [cur_bp_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	[L_004198F4], ebx
-L_00401B5C:
-	push	offset L_00419F1C
+	mov	[cur_bp_va], ebx
+gnp1_wait_ep2:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E29
-	mov	eax, [L_00419FD4]
-	cmp	eax, [L_004198F4]
-	jz	L_00401B8D
+	jz	err_2nd_dll
+	mov	eax, [ctx_eip]
+	cmp	eax, [cur_bp_va]
+	jz	gnp1_ep2_hit
 	push	dword ptr 100h
 	call	Sleep
-	jmp	L_00401B5C
-L_00401B8D:
-	mov	ebx, [L_00419FCC]
+	jmp	gnp1_wait_ep2
+gnp1_ep2_hit:
+	mov	ebx, [ctx_eax]
 	and	bx, 0FFFFFFF0h
-	mov	[L_00419BE8], ebx
-	mov	eax, [L_00419BE4]
-	mov	ebx, [L_00419BE8]
+	mov	[safedisc_keys_va], ebx
+	mov	eax, [safedisc_base]
+	mov	ebx, [safedisc_keys_va]
 	add	[L_0040F477], eax
 	add	ebx, 12859h
 	push	dword ptr 0h
 	push	dword ptr 52h
 	push	offset L_0040F475
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F400
-	push	dword ptr [L_004198F4]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [cur_bp_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	add	ebx, 4Bh
-	mov	[L_004198F4], ebx
-L_00401BEC:
-	push	offset L_00419F1C
+	mov	[cur_bp_va], ebx
+gnp1_wait_ep3:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E3E
-	mov	eax, [L_00419FD4]
-	cmp	eax, [L_004198F4]
-	jz	L_00401C1D
+	jz	err_init_keys
+	mov	eax, [ctx_eip]
+	cmp	eax, [cur_bp_va]
+	jz	gnp1_ep3_hit
 	push	dword ptr 100h
 	call	Sleep
-	jmp	L_00401BEC
-L_00401C1D:
+	jmp	gnp1_wait_ep3
+gnp1_ep3_hit:
 	push	dword ptr 0h
 	push	dword ptr 50h
-	push	offset L_0041B34C
+	push	offset buf_key_table2
 	push	dword ptr [L_0040F477]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 30h
-	push	offset L_0041B39C
-	push	dword ptr [L_0041B37C]
-	push	dword ptr [L_004105B0]
+	push	offset buf_b39c
+	push	dword ptr [dw_b37c]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	ebx, [L_00419BE8]
+	mov	ebx, [safedisc_keys_va]
 	add	ebx, 2B039h
 	push	dword ptr 0h
 	push	dword ptr 4h
-	push	offset L_0041C3CC
+	push	offset dw_c3cc
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	edi, offset L_0041C3D0
+	mov	edi, offset buf_api_decrypt
 	mov	ecx, 80h
 	mov	eax, 0A5A5A5A5h
 	rep	stosd
 	mov	eax, 2F3F8h
-	mov	[L_004198F8], eax
-	mov	ebx, [L_00419BE8]
-	call	L_0040152A
+	mov	[api_node_va], eax
+	mov	ebx, [safedisc_keys_va]
+	call	walk_api_chain_v2
 	push	dword ptr 0h
 	push	dword ptr 50h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	eax, [L_0041A33C]
+	mov	eax, [api_s_field5]
 	shl	eax, byte ptr 2h
 	push	dword ptr 0h
 	push	eax
-	push	offset L_0041C3D0
-	push	dword ptr [L_0041A360]
-	push	dword ptr [L_004105B0]
+	push	offset buf_api_decrypt
+	push	dword ptr [api_chain_ptr]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	edi, offset L_0041C3D0
+	mov	edi, offset buf_api_decrypt
 	mov	ecx, 80h
 	mov	eax, 0A5A5A5A5h
 	rep	stosd
 	mov	eax, 5B400h
-	mov	[L_004198F8], eax
-	mov	ebx, [L_00419BE4]
-	call	L_0040152A
+	mov	[api_node_va], eax
+	mov	ebx, [safedisc_base]
+	call	walk_api_chain_v2
 	push	dword ptr 0h
 	push	dword ptr 50h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	eax, [L_0041A33C]
+	mov	eax, [api_s_field5]
 	shl	eax, byte ptr 2h
 	push	dword ptr 0h
 	push	eax
-	push	offset L_0041C3D0
-	push	dword ptr [L_0041A360]
-	push	dword ptr [L_004105B0]
+	push	offset buf_api_decrypt
+	push	dword ptr [api_chain_ptr]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	ebx, [L_00419BE4]
+	mov	ebx, [safedisc_base]
 	add	ebx, 65280h
 	push	dword ptr 0h
 	push	dword ptr 4h
-	push	offset L_0041D5D0
+	push	offset dw_d5d0
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 10h
-	push	offset L_0041D5D0
-	push	dword ptr [L_0041D5D0]
-	push	dword ptr [L_004105B0]
+	push	offset dw_d5d0
+	push	dword ptr [dw_d5d0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	ebx, [L_0041D5DC]
+	mov	ebx, [buf_d5dc]
 	add	ebx, 20h
 	push	dword ptr 0h
 	push	dword ptr 30h
-	push	offset L_0041D5D0
+	push	offset dw_d5d0
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 400h
-	push	offset L_0041B7CC
-	push	dword ptr [L_0041D5D4]
-	push	dword ptr [L_004105B0]
+	push	offset buf_xor_key2
+	push	dword ptr [buf_d5d4]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 400h
-	push	offset L_0041BBCC
-	push	dword ptr [L_0041D5E4]
-	push	dword ptr [L_004105B0]
+	push	offset buf_xor_key3
+	push	dword ptr [buf_d5e4]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 400h
-	push	offset L_0041BFCC
-	push	dword ptr [L_0041D5F4]
-	push	dword ptr [L_004105B0]
+	push	offset buf_xor_key4
+	push	dword ptr [buf_d5f4]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F408
-	push	dword ptr [L_004198F4]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [cur_bp_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BE8]
+	mov	eax, [safedisc_keys_va]
 	add	eax, 3700h
 	push	dword ptr 0h
 	push	dword ptr 4h
 	push	offset L_0040F3F4
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BE4]
+	mov	eax, [safedisc_base]
 	add	eax, 7ED0h
 	push	dword ptr 0h
 	push	dword ptr 4h
 	push	offset L_0040F3F4
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-L_00401E32:
-	push	offset L_00419F1C
+gai_wait_final:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E30
-	mov	eax, [L_00419FD4]
-	cmp	eax, [L_00419BDC]
-	jz	L_0040231E
+	jz	err_ctx_loop
+	mov	eax, [ctx_eip]
+	cmp	eax, [proc_ep_va]
+	jz	gai_chain_final
 	push	dword ptr 400h
 	call	Sleep
-	jmp	L_00401E32
-L_00401E67:
+	jmp	gai_wait_final
+gai_new_proc_v2:
 	mov	dword ptr [L_0040F4C9], 7F000h
 	pusha
-	inc	dword ptr [L_00419C0C]
-	push	dword ptr [L_00419BFC]
-	push	dword ptr [L_00419C0C]
-	push	offset L_0040F583
-	push	offset L_0040FAE9
+	inc	dword ptr [api_proc_idx]
+	push	dword ptr [api_count]
+	push	dword ptr [api_proc_idx]
+	push	offset fmt_progress
+	push	offset buf_api_status
 	call	_wsprintfA
-	dec	dword ptr [L_00419C0C]
-	mov	eax, offset L_0040FAD5
-	call	L_0040A108
+	dec	dword ptr [api_proc_idx]
+	mov	eax, offset sz_decrypting_api
+	call	set_status_text
 	popa
-	push	offset L_004105B0
-	push	offset L_00410568
+	push	offset process_info
+	push	offset startup_info
 	push	dword ptr 0h
 	push	dword ptr 0h
 	push	dword ptr 4h
@@ -521,729 +521,729 @@ L_00401E67:
 	push	dword ptr 0h
 	push	dword ptr 0h
 	push	dword ptr 0h
-	push	offset L_00419940
+	push	offset sz_target_path
 	call	CreateProcessA
-	mov	eax, [L_00419BC8]
+	mov	eax, [ep_byte]
 	sub	eax, 56h
 	push	dword ptr 0h
 	push	dword ptr 1000h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	edi, offset L_0041A31C
+	mov	edi, offset api_struct
 	mov	ecx, 0F6h
 	mov	eax, [edi+ecx]
-	mov	ebx, [L_00419BC8]
+	mov	ebx, [ep_byte]
 	sub	ebx, 56h
 	lea	ebx, [ecx+ebx+4h]
 	add	ebx, eax
-	mov	[L_00419BE0], ebx
+	mov	[proc_loader_va], ebx
 	dec	ecx
-	add	ecx, [L_00419BC8]
+	add	ecx, [ep_byte]
 	sub	ecx, 56h
-	mov	[L_00419BDC], ecx
+	mov	[proc_ep_va], ecx
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	ecx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BC8]
+	mov	eax, [ep_byte]
 	sub	eax, 56h
 	add	eax, 0E4Eh
-	mov	[L_004198F4], eax
+	mov	[cur_bp_va], eax
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr [L_004105B4]
 	call	ResumeThread
-L_00401F5F:
-	push	offset L_00419F1C
+gnp2_wait_ep1:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E22
-	mov	eax, [L_00419FD4]
-	cmp	eax, [L_004198F4]
-	jz	L_00401F90
+	jz	err_main_dll
+	mov	eax, [ctx_eip]
+	cmp	eax, [cur_bp_va]
+	jz	gnp2_ep1_hit
 	push	dword ptr 100h
 	call	Sleep
-	jmp	L_00401F5F
-L_00401F90:
-	mov	ebx, [L_00419FCC]
-	mov	[L_00419BE4], ebx
+	jmp	gnp2_wait_ep1
+gnp2_ep1_hit:
+	mov	ebx, [ctx_eax]
+	mov	[safedisc_base], ebx
 	add	ebx, 571Ch
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	esi, [L_00419BE4]
+	mov	esi, [safedisc_base]
 	lea	eax, [esi+27208h]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3F0
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	lea	eax, [esi+27719h]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3F0
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	lea	eax, [esi+27805h]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3F0
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3EE
-	push	dword ptr [L_004198F4]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [cur_bp_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	[L_004198F4], ebx
-L_0040202E:
-	push	offset L_00419F1C
+	mov	[cur_bp_va], ebx
+gnp2_wait_ep2:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E29
-	mov	eax, [L_00419FD4]
-	cmp	eax, [L_004198F4]
-	jz	L_0040205F
+	jz	err_2nd_dll
+	mov	eax, [ctx_eip]
+	cmp	eax, [cur_bp_va]
+	jz	gnp2_ep2_hit
 	push	dword ptr 100h
 	call	Sleep
-	jmp	L_0040202E
-L_0040205F:
-	mov	ebx, [L_00419FCC]
+	jmp	gnp2_wait_ep2
+gnp2_ep2_hit:
+	mov	ebx, [ctx_eax]
 	and	bx, 0FFFFFFF0h
-	mov	[L_00419BE8], ebx
-	mov	eax, [L_00419BE4]
-	mov	ebx, [L_00419BE8]
+	mov	[safedisc_keys_va], ebx
+	mov	eax, [safedisc_base]
+	mov	ebx, [safedisc_keys_va]
 	add	[L_0040F4C9], eax
 	add	ebx, 12859h
 	push	dword ptr 0h
 	push	dword ptr 52h
 	push	offset L_0040F4C7
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F400
-	push	dword ptr [L_004198F4]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [cur_bp_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	add	ebx, 4Bh
-	mov	[L_004198F4], ebx
-L_004020BE:
-	push	offset L_00419F1C
+	mov	[cur_bp_va], ebx
+gnp2_wait_ep3:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E3E
-	mov	eax, [L_00419FD4]
-	cmp	eax, [L_004198F4]
-	jz	L_004020EF
+	jz	err_init_keys
+	mov	eax, [ctx_eip]
+	cmp	eax, [cur_bp_va]
+	jz	gnp2_ep3_hit
 	push	dword ptr 100h
 	call	Sleep
-	jmp	L_004020BE
-L_004020EF:
+	jmp	gnp2_wait_ep3
+gnp2_ep3_hit:
 	push	dword ptr 0h
 	push	dword ptr 80h
-	push	offset L_0041B31C
+	push	offset buf_key_table
 	push	dword ptr [L_0040F4C9]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 30h
-	push	offset L_0041B39C
-	push	dword ptr [L_0041B37C]
-	push	dword ptr [L_004105B0]
+	push	offset buf_b39c
+	push	dword ptr [dw_b37c]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	ebx, [L_00419BE8]
+	mov	ebx, [safedisc_keys_va]
 	add	ebx, 2B039h
 	push	dword ptr 0h
 	push	dword ptr 4h
-	push	offset L_0041C3CC
+	push	offset dw_c3cc
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	edi, offset L_0041C3D0
+	mov	edi, offset buf_api_decrypt
 	mov	ecx, 80h
 	mov	eax, 0A5A5A5A5h
 	rep	stosd
 	mov	eax, 2F3F8h
-	mov	[L_004198F8], eax
-	mov	ebx, [L_00419BE8]
-	call	L_0040152A
+	mov	[api_node_va], eax
+	mov	ebx, [safedisc_keys_va]
+	call	walk_api_chain_v2
 	push	dword ptr 0h
 	push	dword ptr 50h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	eax, [L_0041A33C]
+	mov	eax, [api_s_field5]
 	shl	eax, byte ptr 2h
 	push	dword ptr 0h
 	push	eax
-	push	offset L_0041C3D0
-	push	dword ptr [L_0041A360]
-	push	dword ptr [L_004105B0]
+	push	offset buf_api_decrypt
+	push	dword ptr [api_chain_ptr]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	edi, offset L_0041C3D0
+	mov	edi, offset buf_api_decrypt
 	mov	ecx, 80h
 	mov	eax, 0A5A5A5A5h
 	rep	stosd
 	mov	eax, 72720h
-	mov	[L_004198F8], eax
-	mov	ebx, [L_00419BE4]
-	call	L_0040152A
+	mov	[api_node_va], eax
+	mov	ebx, [safedisc_base]
+	call	walk_api_chain_v2
 	push	dword ptr 0h
 	push	dword ptr 50h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	eax, [L_0041A33C]
+	mov	eax, [api_s_field5]
 	shl	eax, byte ptr 2h
 	push	dword ptr 0h
 	push	eax
-	push	offset L_0041C3D0
-	push	dword ptr [L_0041A360]
-	push	dword ptr [L_004105B0]
+	push	offset buf_api_decrypt
+	push	dword ptr [api_chain_ptr]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	ebx, [L_00419BE4]
+	mov	ebx, [safedisc_base]
 	add	ebx, 7D42Ch
 	push	dword ptr 0h
 	push	dword ptr 4h
-	push	offset L_0041D5D0
+	push	offset dw_d5d0
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 10h
-	push	offset L_0041D5D0
-	push	dword ptr [L_0041D5D0]
-	push	dword ptr [L_004105B0]
+	push	offset dw_d5d0
+	push	dword ptr [dw_d5d0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	ebx, [L_0041D5DC]
+	mov	ebx, [buf_d5dc]
 	add	ebx, 20h
 	push	dword ptr 0h
 	push	dword ptr 30h
-	push	offset L_0041D5D0
+	push	offset dw_d5d0
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 400h
-	push	offset L_0041B7CC
-	push	dword ptr [L_0041D5D4]
-	push	dword ptr [L_004105B0]
+	push	offset buf_xor_key2
+	push	dword ptr [buf_d5d4]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 400h
-	push	offset L_0041BBCC
-	push	dword ptr [L_0041D5E4]
-	push	dword ptr [L_004105B0]
+	push	offset buf_xor_key3
+	push	dword ptr [buf_d5e4]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 400h
-	push	offset L_0041BFCC
-	push	dword ptr [L_0041D5F4]
-	push	dword ptr [L_004105B0]
+	push	offset buf_xor_key4
+	push	dword ptr [buf_d5f4]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	ebx, [L_00419BC8]
+	mov	ebx, [ep_byte]
 	sub	ebx, 56h
 	add	ebx, 0A7h
 	push	dword ptr 0h
 	push	dword ptr 1h
 	push	offset L_0040F3CC
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3F0
-	push	dword ptr [L_004198F4]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [cur_bp_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-L_004022ED:
-	push	offset L_00419F1C
+gai_wait_chain:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E30
-	mov	eax, [L_00419FD4]
-	cmp	eax, [L_00419BDC]
-	jz	L_0040231E
+	jz	err_ctx_loop
+	mov	eax, [ctx_eip]
+	cmp	eax, [proc_ep_va]
+	jz	gai_chain_final
 	push	dword ptr 400h
 	call	Sleep
-	jmp	L_004022ED
-L_0040231E:
-	mov	dword ptr [L_00419C10], 0h
-	mov	eax, [L_00419BF0]
-L_0040232D:
-	add	eax, [L_00419BC4]
+	jmp	gai_wait_chain
+gai_chain_final:
+	mov	dword ptr [api_walk_idx], 0h
+	mov	eax, [api_chain_head]
+gai_walk_chain:
+	add	eax, [image_base]
 	push	dword ptr 0h
 	push	dword ptr 190h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	call	L_004014B0
-	mov	eax, [L_0041A324]
-	mov	ebx, [L_00419C10]
+	call	xor_decrypt_struct
+	mov	eax, [api_s_next]
+	mov	ebx, [api_walk_idx]
 	inc	ebx
-	mov	[L_00419C10], ebx
-	cmp	ebx, [L_00419C0C]
-	jg	L_00402371
-	mov	[L_004198F8], eax
-	jmp	L_0040232D
-L_00402371:
-	mov	eax, [L_0041A324]
-	mov	[L_00419904], eax
-	mov	eax, [L_0041A350]
-	mov	ebx, [L_0041A374]
+	mov	[api_walk_idx], ebx
+	cmp	ebx, [api_proc_idx]
+	jg	gai_chain_found
+	mov	[api_node_va], eax
+	jmp	gai_walk_chain
+gai_chain_found:
+	mov	eax, [api_s_next]
+	mov	[next_api_va], eax
+	mov	eax, [api_va]
+	mov	ebx, [api_entry_sz3]
 	mov	[L_0040F3E8], eax
-	mov	[L_004198FC], eax
-	mov	[L_00419900], ebx
-	mov	eax, [L_00419BE0]
+	mov	[api_entry_va], eax
+	mov	[api_entry_size], ebx
+	mov	eax, [proc_loader_va]
 	mov	[L_0040F3E3], eax
 	mov	eax, [L_0041055E]
 	mov	eax, [eax]
-	cmp	eax, [L_00419C10]
-	jz	L_00402525
-	mov	eax, [L_00419BE4]
-	add	eax, [L_00419F14]
+	cmp	eax, [api_walk_idx]
+	jz	gai_all_done
+	mov	eax, [safedisc_base]
+	add	eax, [proc_sd_off1]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CF
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BE4]
-	add	eax, [L_00419F18]
+	mov	eax, [safedisc_base]
+	add	eax, [proc_sd_off2]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 0Dh
 	push	offset L_0040F3E2
-	push	dword ptr [L_00419BDC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [proc_ep_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-L_0040240D:
+gai_wait_ep2:
 	push	dword ptr 1h
 	call	Sleep
-	push	offset L_00419F1C
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E14
-	mov	eax, [L_00419FD4]
-	mov	ebx, [L_00419BE4]
-	add	ebx, [L_00419F18]
+	jz	err_decrypt_api
+	mov	eax, [ctx_eip]
+	mov	ebx, [safedisc_base]
+	add	ebx, [proc_sd_off2]
 	cmp	eax, ebx
-	jz	L_00402443
-	jmp	L_0040240D
-L_00402443:
-	mov	eax, [L_00419FE0]
+	jz	gai_ep2_hit
+	jmp	gai_wait_ep2
+gai_ep2_hit:
+	mov	eax, [ctx_esp_area]
 	push	dword ptr 0h
 	push	dword ptr 8h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	eax, [L_0041A320]
-	cmp	eax, [L_004198FC]
-	jz	L_0040248C
-	mov	eax, [L_00419BE4]
-	add	eax, [L_00419F14]
-	mov	[L_00419FD4], eax
-	push	offset L_00419F1C
+	mov	eax, [api_s_field1]
+	cmp	eax, [api_entry_va]
+	jz	gai_check_api
+	mov	eax, [safedisc_base]
+	add	eax, [proc_sd_off1]
+	mov	[ctx_eip], eax
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	SetThreadContext
-	jmp	L_0040240D
-L_0040248C:
-	call	L_00401316
+	jmp	gai_wait_ep2
+gai_check_api:
+	call	rva_to_fileofs
 	push	dword ptr 0h
-	push	dword ptr [L_00419900]
+	push	dword ptr [api_entry_size]
 	push	edx
-	push	dword ptr [L_004198FC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [api_entry_va]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 7h
 	push	offset L_0040F3D1
-	push	dword ptr [L_004198FC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [api_entry_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BE4]
-	add	eax, [L_00419F18]
+	mov	eax, [safedisc_base]
+	add	eax, [proc_sd_off2]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CF
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-L_004024E5:
-	inc	dword ptr [L_00419C0C]
+gai_api_loop:
+	inc	dword ptr [api_proc_idx]
 	mov	dword ptr [L_0041054A], 0h
-	mov	eax, [L_00419904]
+	mov	eax, [next_api_va]
 	test	eax, eax
-	jz	L_00408E7E
+	jz	rebuild_exe_e
 	xor	eax, eax
-	mov	[L_004198F8], eax
+	mov	[api_node_va], eax
 	push	dword ptr 30h
 	call	Sleep
-	cmp	dword ptr [L_00419F14], 27C16h
-	jz	L_00401E67
-	jmp	L_00401995
-L_00402525:
+	cmp	dword ptr [proc_sd_off1], 27C16h
+	jz	gai_new_proc_v2
+	jmp	gai_new_proc_v1
+gai_all_done:
 	push	dword ptr 0h
 	push	dword ptr 7h
 	push	offset L_0040F3D1
-	push	dword ptr [L_00419BDC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [proc_ep_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	add	dword ptr [L_0041055E], 4h
-	call	L_00401316
+	call	rva_to_fileofs
 	cmp	dword ptr [edx], 774D3845h
-	jnz	L_00402563
+	jnz	gai_check
 	mov	esi, offset L_0040B000
 	mov	edi, edx
 	mov	ecx, 290h
 	rep	movsb
-	jmp	L_004024E5
-L_00402563:
+	jmp	gai_api_loop
+gai_check:
 	cmp	dword ptr [edx], 9A501349h
-	jnz	L_0040257E
+	jnz	gai_api_warn2
 	mov	esi, offset L_0040B290
 	mov	edi, edx
 	mov	ecx, 0F10h
 	rep	movsb
-	jmp	L_004024E5
-L_0040257E:
+	jmp	gai_api_loop
+gai_api_warn2:
 	pusha
 	push	dword ptr 0h
-	push	offset L_0040FC14
-	push	offset L_00410330
+	push	offset sz_app_title
+	push	offset sz_err_dec_piece
 	push	dword ptr 0h
 	call	MessageBoxA
 	popa
-	jmp	L_004024E5
-L_00402598:
-	mov	dword ptr [L_0040FAE9], 202E2E2Eh
-	mov	eax, offset L_0040FAD5
-	call	L_0040A108
-	mov	eax, [L_00419BE4]
-	add	eax, [L_00419F14]
+	jmp	gai_api_loop
+decrypt_api_entries:
+	mov	dword ptr [buf_api_status], 202E2E2Eh
+	mov	eax, offset sz_decrypting_api
+	call	set_status_text
+	mov	eax, [safedisc_base]
+	add	eax, [proc_sd_off1]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CF
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BD0]
+	mov	eax, [pPEHdr]
 	mov	word ptr [eax-4h], 0h
-L_004025D7:
-	mov	eax, [L_00419BD0]
+dae_loop:
+	mov	eax, [pPEHdr]
 	mov	word ptr [eax-2h], 0AD2Bh
 	inc	word ptr [eax-4h]
-	mov	eax, [L_004198F8]
-	add	eax, [L_00419BC4]
+	mov	eax, [api_node_va]
+	add	eax, [image_base]
 	push	dword ptr 0h
 	push	dword ptr 190h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	call	L_004014B0
-	mov	eax, [L_0041A324]
-	mov	[L_00419904], eax
-	mov	eax, [L_0041A350]
-	mov	ebx, [L_0041A374]
+	call	xor_decrypt_struct
+	mov	eax, [api_s_next]
+	mov	[next_api_va], eax
+	mov	eax, [api_va]
+	mov	ebx, [api_entry_sz3]
 	mov	[L_0040F3E8], eax
-	mov	[L_004198FC], eax
-	mov	[L_00419900], ebx
-	mov	eax, [L_00419BE0]
+	mov	[api_entry_va], eax
+	mov	[api_entry_size], ebx
+	mov	eax, [proc_loader_va]
 	mov	[L_0040F3E3], eax
-	mov	eax, [L_00419BE4]
-	add	eax, [L_00419F18]
+	mov	eax, [safedisc_base]
+	add	eax, [proc_sd_off2]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 0Dh
 	push	offset L_0040F3E2
-	push	dword ptr [L_00419BDC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [proc_ep_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-L_00402677:
+dae_wait_ep:
 	push	dword ptr 1h
 	call	Sleep
-	push	offset L_00419F1C
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E14
-	mov	eax, [L_00419FD4]
-	mov	ebx, [L_00419BE4]
-	add	ebx, [L_00419F18]
+	jz	err_decrypt_api
+	mov	eax, [ctx_eip]
+	mov	ebx, [safedisc_base]
+	add	ebx, [proc_sd_off2]
 	cmp	eax, ebx
-	jz	L_004026AD
-	jmp	L_00402677
-L_004026AD:
-	mov	eax, [L_00419FE0]
+	jz	dae_ep_hit
+	jmp	dae_wait_ep
+dae_ep_hit:
+	mov	eax, [ctx_esp_area]
 	push	dword ptr 0h
 	push	dword ptr 8h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	eax, [L_0041A320]
-	cmp	eax, [L_004198FC]
-	jz	L_004026F6
-	mov	eax, [L_00419BE4]
-	add	eax, [L_00419F14]
-	mov	[L_00419FD4], eax
-	push	offset L_00419F1C
+	mov	eax, [api_s_field1]
+	cmp	eax, [api_entry_va]
+	jz	dae_check
+	mov	eax, [safedisc_base]
+	add	eax, [proc_sd_off1]
+	mov	[ctx_eip], eax
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	SetThreadContext
-	jmp	L_00402677
-L_004026F6:
-	call	L_00401316
+	jmp	dae_wait_ep
+dae_check:
+	call	rva_to_fileofs
 	push	dword ptr 0h
-	push	dword ptr [L_00419900]
+	push	dword ptr [api_entry_size]
 	push	edx
-	push	dword ptr [L_004198FC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [api_entry_va]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	eax, [L_00419904]
+	mov	eax, [next_api_va]
 	test	eax, eax
-	jz	L_00402761
-	mov	[L_004198F8], eax
-	mov	eax, [L_0041990C]
-	mov	[L_00419FE0], eax
-	mov	eax, [L_00419BDC]
-	mov	[L_00419FD4], eax
+	jz	dae_done
+	mov	[api_node_va], eax
+	mov	eax, [api_node_save]
+	mov	[ctx_esp_area], eax
+	mov	eax, [proc_ep_va]
+	mov	[ctx_eip], eax
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	push	offset L_00419F1C
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	SetThreadContext
-	jmp	L_004025D7
-L_00402761:
+	jmp	dae_loop
+dae_done:
 	push	dword ptr 0h
 	push	dword ptr 7h
 	push	offset L_0040F3D1
-	push	dword ptr [L_004198FC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [api_entry_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BE4]
-	add	eax, [L_00419F18]
+	mov	eax, [safedisc_base]
+	add	eax, [proc_sd_off2]
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CF
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	mov	dword ptr [L_0041054A], 0h
-	cmp	dword ptr [L_00419F14], 27C16h
-	jz	L_00408E7E
-	jmp	L_00408E7E
-L_004027BA:
-	call	L_start
-	mov	eax, [L_00419BC8]
+	cmp	dword ptr [proc_sd_off1], 27C16h
+	jz	rebuild_exe_e
+	jmp	rebuild_exe_e
+inject_sd202_exe:
+	call	spawn_target
+	mov	eax, [ep_byte]
 	sub	eax, 1FDh
 	push	dword ptr 0h
 	push	dword ptr 1000h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	edi, offset L_0041A31C
+	mov	edi, offset api_struct
 	mov	ecx, 268h
 	mov	eax, [edi+ecx]
-	mov	ebx, [L_00419BC8]
+	mov	ebx, [ep_byte]
 	sub	ebx, 1FDh
 	lea	ebx, [ecx+ebx+4h]
 	add	ebx, eax
-	mov	[L_00419BE0], ebx
+	mov	[proc_loader_va], ebx
 	dec	ecx
-	add	ecx, [L_00419BC8]
+	add	ecx, [ep_byte]
 	sub	ecx, 1FDh
-	mov	[L_00419BDC], ecx
+	mov	[proc_ep_va], ecx
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	ecx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BC8]
+	mov	eax, [ep_byte]
 	sub	eax, 1FDh
 	add	eax, 0EFBh
-	mov	[L_004198F4], eax
+	mov	[cur_bp_va], eax
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr [L_004105B4]
 	call	ResumeThread
-L_00402862:
-	push	offset L_00419F1C
+sd202_wait_ep1:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E22
-	mov	eax, [L_00419FD4]
-	cmp	eax, [L_004198F4]
-	jz	L_00402893
+	jz	err_main_dll
+	mov	eax, [ctx_eip]
+	cmp	eax, [cur_bp_va]
+	jz	sd202_ep1_hit
 	push	dword ptr 100h
 	call	Sleep
-	jmp	L_00402862
-L_00402893:
-	mov	ebx, [L_00419FCC]
-	mov	[L_00419BE4], ebx
+	jmp	sd202_wait_ep1
+sd202_ep1_hit:
+	mov	ebx, [ctx_eax]
+	mov	[safedisc_base], ebx
 	pusha
-	mov	eax, offset L_0040FBD6
-	call	L_0040A108
+	mov	eax, offset sz_waiting
+	call	set_status_text
 	popa
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3EE
-	push	dword ptr [L_004198F4]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [cur_bp_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	[L_004198F4], ebx
-L_004028CB:
-	push	offset L_00419F1C
+	mov	[cur_bp_va], ebx
+sd202_wait_ep2:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E56
-	mov	eax, [L_00419FD4]
-	cmp	eax, [L_00419BDC]
-	jz	L_004028FC
+	jz	err_not_done
+	mov	eax, [ctx_eip]
+	cmp	eax, [proc_ep_va]
+	jz	sd202_ep2_hit
 	push	dword ptr 400h
 	call	Sleep
-	jmp	L_004028CB
-L_004028FC:
-	mov	eax, [L_00419BE4]
+	jmp	sd202_wait_ep2
+sd202_ep2_hit:
+	mov	eax, [safedisc_base]
 	add	eax, 2B290h
-	jmp	L_00403D49
-L_0040290B:
-	mov	byte ptr [L_004102A5], 0Ah
-	mov	dword ptr [L_0040FAE9], 202E2E2Eh
-	call	L_start
-	mov	eax, [L_00419BC8]
+	jmp	read_and_rebuild
+inject_sd205_exe:
+	mov	byte ptr [buf_ctx_loop_nl], 0Ah
+	mov	dword ptr [buf_api_status], 202E2E2Eh
+	call	spawn_target
+	mov	eax, [ep_byte]
 	sub	eax, 1FDh
 	push	dword ptr 0h
 	push	dword ptr 1000h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	edi, offset L_0041A31C
+	mov	edi, offset api_struct
 	mov	ecx, 27Ch
 	mov	eax, [edi+ecx]
-	mov	ebx, [L_00419BC8]
+	mov	ebx, [ep_byte]
 	sub	ebx, 1FDh
 	lea	ebx, [ecx+ebx+4h]
 	add	ebx, eax
-	mov	[L_00419BE0], ebx
+	mov	[proc_loader_va], ebx
 	dec	ecx
-	add	ecx, [L_00419BC8]
+	add	ecx, [ep_byte]
 	sub	ecx, 1FDh
-	mov	[L_00419BDC], ecx
+	mov	[proc_ep_va], ecx
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	ecx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BC8]
+	mov	eax, [ep_byte]
 	sub	eax, 1FDh
 	add	eax, 0F4Bh
-	mov	[L_004198F4], eax
+	mov	[cur_bp_va], eax
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr [L_004105B4]
 	call	ResumeThread
-L_004029C4:
-	push	offset L_00419F1C
+sd205_wait_ep1:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E22
-	mov	eax, [L_00419FD4]
-	cmp	eax, [L_004198F4]
-	jz	L_004029F5
+	jz	err_main_dll
+	mov	eax, [ctx_eip]
+	cmp	eax, [cur_bp_va]
+	jz	sd205_ep1_hit
 	push	dword ptr 100h
 	call	Sleep
-	jmp	L_004029C4
-L_004029F5:
-	mov	ebx, [L_00419FCC]
-	mov	[L_00419BE4], ebx
+	jmp	sd205_wait_ep1
+sd205_ep1_hit:
+	mov	ebx, [ctx_eax]
+	mov	[safedisc_base], ebx
 	add	ebx, 19CDh
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3EE
-	push	dword ptr [L_004198F4]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [cur_bp_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	[L_004198F4], ebx
-L_00402A3C:
-	push	offset L_00419F1C
+	mov	[cur_bp_va], ebx
+sd205_wait_ep2:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E29
-	mov	eax, [L_00419FD4]
-	cmp	eax, [L_004198F4]
-	jz	L_00402A6D
+	jz	err_2nd_dll
+	mov	eax, [ctx_eip]
+	cmp	eax, [cur_bp_va]
+	jz	sd205_ep2_hit
 	push	dword ptr 100h
 	call	Sleep
-	jmp	L_00402A3C
-L_00402A6D:
-	mov	ebx, [L_00419FCC]
-	mov	[L_00419BE8], ebx
+	jmp	sd205_wait_ep2
+sd205_ep2_hit:
+	mov	ebx, [ctx_eax]
+	mov	[safedisc_keys_va], ebx
 	pusha
-	mov	eax, offset L_0040FA50
-	call	L_0040A108
+	mov	eax, offset sz_creating_keys
+	call	set_status_text
 	popa
 	mov	eax, ebx
 	add	eax, 2D680h
@@ -1253,425 +1253,425 @@ L_00402A6D:
 	push	dword ptr 0Ch
 	push	offset L_0040F410
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3FE
-	push	dword ptr [L_004198F4]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [cur_bp_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	add	ebx, 0Ah
-	mov	[L_004198F4], ebx
-L_00402ACF:
-	push	offset L_00419F1C
+	mov	[cur_bp_va], ebx
+sd205_wait_ep3:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E3E
-	mov	eax, [L_00419FD4]
-	cmp	eax, [L_004198F4]
-	jz	L_00402B00
+	jz	err_init_keys
+	mov	eax, [ctx_eip]
+	cmp	eax, [cur_bp_va]
+	jz	sd205_ep3_hit
 	push	dword ptr 100h
 	call	Sleep
-	jmp	L_00402ACF
-L_00402B00:
-	mov	[L_00419FCC], eax
-	push	offset L_00419F1C
+	jmp	sd205_wait_ep3
+sd205_ep3_hit:
+	mov	[ctx_eax], eax
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	SetThreadContext
-	mov	ebx, [L_00419BE8]
+	mov	ebx, [safedisc_keys_va]
 	add	ebx, 2D660h
 	push	dword ptr 0h
 	push	dword ptr 100h
 	push	offset L_004105C0
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	call	L_004010FD
-	mov	ebx, [L_00419BE4]
+	call	decrypt_key_block
+	mov	ebx, [safedisc_base]
 	add	ebx, 500F0h
 	push	dword ptr 0h
 	push	dword ptr 10h
 	push	offset L_004105C0
 	push	ebx
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F402
-	push	dword ptr [L_004198F4]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [cur_bp_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	pusha
-	mov	eax, offset L_0040FA61
-	call	L_0040A108
+	mov	eax, offset sz_decrypting
+	call	set_status_text
 	popa
-L_00402B85:
-	push	offset L_00419F1C
+sd205_wait_ep4:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E30
-	mov	eax, [L_00419FD4]
-	cmp	eax, [L_00419BDC]
-	jz	L_00402BB6
+	jz	err_ctx_loop
+	mov	eax, [ctx_eip]
+	cmp	eax, [proc_ep_va]
+	jz	sd205_ep4_hit
 	push	dword ptr 400h
 	call	Sleep
-	jmp	L_00402B85
-L_00402BB6:
-	call	L_0040103B
+	jmp	sd205_wait_ep4
+sd205_ep4_hit:
+	call	read_proc_sections
 	pusha
-	mov	eax, offset L_0040FAB1
-	call	L_0040A108
+	mov	eax, offset sz_gather_rebuild
+	call	set_status_text
 	popa
 	pusha
-	mov	eax, [L_00419BC0]
+	mov	eax, [pSectionHdrs]
 	mov	edx, ecx
-L_00402BCF:
+sd205_find_key:
 	mov	ebx, [eax+0Ch]
 	mov	ecx, [eax+10h]
 	add	ecx, ebx
 	cmp	edx, ecx
-	jna	L_00402BE0
+	jna	sd205_find_key2
 	add	eax, 28h
-	jmp	L_00402BCF
-L_00402BE0:
+	jmp	sd205_find_key
+sd205_find_key2:
 	cmp	edx, ebx
-	jnc	L_00402BE9
+	jnc	sd205_find_key3
 	add	eax, 28h
-	jmp	L_00402BCF
-L_00402BE9:
+	jmp	sd205_find_key
+sd205_find_key3:
 	cmp	[eax+34h], edx
-	jnz	L_00402BF3
+	jnz	sd205_find_key4
 	add	eax, 28h
-	jmp	L_00402BCF
-L_00402BF3:
+	jmp	sd205_find_key
+sd205_find_key4:
 	mov	edi, [eax+14h]
 	sub	edi, ebx
 	xchg	edi, ebx
-	add	ebx, [L_00419BB4]
+	add	ebx, [lpFileData]
 	mov	edi, ebx
 	add	edi, edx
-L_00402C04:
+sd205_wait_api:
 	mov	esi, [edi+0Ch]
 	add	esi, ebx
 	cmp	dword ptr [esi], 4E52454Bh
-	jz	L_00402C2E
+	jz	sd205_api_loop
 	cmp	dword ptr [esi], 52455355h
-	jz	L_00402C2E
+	jz	sd205_api_loop
 	cmp	dword ptr [esi], 6E72656Bh
-	jz	L_00402C2E
+	jz	sd205_api_loop
 	cmp	dword ptr [esi], 72657375h
-	jz	L_00402C2E
+	jz	sd205_api_loop
 	add	edi, 14h
-	jmp	L_00402C04
-L_00402C2E:
+	jmp	sd205_wait_api
+sd205_api_loop:
 	mov	eax, [edi+10h]
-	add	eax, [L_00419BC4]
+	add	eax, [image_base]
 	push	dword ptr 0h
 	push	dword ptr 4h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	eax, [L_0041A31C]
+	mov	eax, [api_struct]
 	pusha
 	push	dword ptr 0h
 	push	dword ptr 20h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
 	popa
 	add	eax, 12h
-	mov	ebx, [L_0041A32A]
+	mov	ebx, [api_s_field3]
 	add	eax, ebx
 	sub	eax, 195F0h
-	mov	[L_00419BE4], eax
+	mov	[safedisc_base], eax
 	popa
-	mov	eax, [L_00419BE4]
+	mov	eax, [safedisc_base]
 	add	eax, 500F0h
 	push	dword ptr 0h
 	push	dword ptr 10h
-	push	offset L_004109C0
+	push	offset buf_proc_mem
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	eax, [L_00419BE4]
+	mov	eax, [safedisc_base]
 	add	eax, 1AA7Eh
 	push	dword ptr 0h
 	push	dword ptr 22Ah
-	push	offset L_00410DD0
+	push	offset buf_key_data
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	eax, [L_00419BE4]
+	mov	eax, [safedisc_base]
 	add	eax, 1000h
 	push	dword ptr 0h
 	push	dword ptr 50000h
 	push	ebx
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
 	lea	edx, [ebx+50000h]
 	mov	esi, ebx
-	call	L_00401358
+	call	find_api_table_v1
 	mov	esi, ebx
-	mov	edi, offset L_00411010
+	mov	edi, offset buf_api_export
 	mov	ecx, 20h
 	rep	movsb
-	mov	eax, [L_00419BE4]
+	mov	eax, [safedisc_base]
 	add	eax, 4A2A0h
 	push	dword ptr 0h
 	push	dword ptr 400h
-	push	offset L_00411050
+	push	offset buf_import_tbl
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	eax, [L_00419BE4]
+	mov	eax, [safedisc_base]
 	add	eax, 4AC78h
 	push	dword ptr 0h
 	push	dword ptr 4h
-	push	offset L_004198F8
+	push	offset api_node_va
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	cmp	dword ptr [L_004198F8], 0h
-	jz	L_00408B67
+	cmp	dword ptr [api_node_va], 0h
+	jz	rebuild_exe_b
 	pusha
-	mov	eax, offset L_0040FAD5
-	call	L_0040A108
+	mov	eax, offset sz_decrypting_api
+	call	set_status_text
 	popa
-	mov	eax, [L_00419BE4]
+	mov	eax, [safedisc_base]
 	add	eax, 2A059h
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CF
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BD0]
+	mov	eax, [pPEHdr]
 	mov	word ptr [eax-4h], 0h
-L_00402D7C:
-	mov	eax, [L_00419BD0]
+sd205_api_next:
+	mov	eax, [pPEHdr]
 	mov	word ptr [eax-2h], 0AD2Bh
 	inc	word ptr [eax-4h]
-	mov	eax, [L_004198F8]
-	add	eax, [L_00419BC4]
+	mov	eax, [api_node_va]
+	add	eax, [image_base]
 	push	dword ptr 0h
 	push	dword ptr 190h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	push	offset L_0041A31C
-	call	L_004013C0
+	push	offset api_struct
+	call	xor_decrypt_chain
 	pop	eax
-	mov	eax, [L_0041A350]
-	mov	[L_00419904], eax
-	mov	eax, [L_0041A354]
-	add	eax, [L_00419BC4]
-	mov	ebx, [L_0041A358]
+	mov	eax, [api_va]
+	mov	[next_api_va], eax
+	mov	eax, [api_entry_va2]
+	add	eax, [image_base]
+	mov	ebx, [api_entry_size2]
 	mov	[L_0040F3DD], eax
-	mov	[L_004198FC], eax
-	mov	[L_00419900], ebx
+	mov	[api_entry_va], eax
+	mov	[api_entry_size], ebx
 	lea	eax, [eax+ebx+10h]
 	mov	[L_0040F3D8], eax
 	pusha
 	push	dword ptr 0h
 	push	dword ptr 14h
-	push	offset L_0041A51C
-	push	dword ptr [L_004198FC]
-	push	dword ptr [L_004105B0]
+	push	offset api_sd_extra1
+	push	dword ptr [api_entry_va]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
 	popa
-	cmp	byte ptr [L_0041A51C], 0E9h
-	jz	L_00402E33
-	cmp	byte ptr [L_0041A51C], 68h
-	jnz	L_00402E24
-	cmp	byte ptr [L_0041A521], 0C3h
-	jz	L_00402E33
-L_00402E24:
-	cmp	word ptr [L_0041A524], 0C324h
-	jnz	L_00402FA6
-L_00402E33:
-	mov	eax, [L_00419BE4]
+	cmp	byte ptr [api_sd_extra1], 0E9h
+	jz	sd205_store_dec
+	cmp	byte ptr [api_sd_extra1], 68h
+	jnz	sd205_api_done
+	cmp	byte ptr [api_sd_extra2], 0C3h
+	jz	sd205_store_dec
+sd205_api_done:
+	cmp	word ptr [api_sd_data], 0C324h
+	jnz	sd205_done
+sd205_store_dec:
+	mov	eax, [safedisc_base]
 	add	eax, 2A050h
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	push	dword ptr 0h
 	push	dword ptr 0Ch
 	push	offset L_0040F3D7
-	push	dword ptr [L_00419BDC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [proc_ep_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-L_00402E6C:
-	push	offset L_00419F1C
+sd205_xor1:
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	GetThreadContext
 	test	eax, eax
-	jz	L_00409E14
-	mov	eax, [L_00419FD4]
-	mov	ebx, [L_00419BE4]
+	jz	err_decrypt_api
+	mov	eax, [ctx_eip]
+	mov	ebx, [safedisc_base]
 	add	ebx, 2A050h
 	cmp	eax, ebx
-	jz	L_00402EA5
+	jz	sd205_xor2
 	push	dword ptr 100h
 	call	Sleep
-	jmp	L_00402E6C
-L_00402EA5:
-	mov	eax, [L_00419FE0]
+	jmp	sd205_xor1
+sd205_xor2:
+	mov	eax, [ctx_esp_area]
 	push	dword ptr 0h
 	push	dword ptr 190h
-	push	offset L_0041A31C
+	push	offset api_struct
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	eax, [L_0041A320]
-	cmp	eax, [L_004198FC]
-	jz	L_00402EF3
-	mov	eax, [L_00419BE4]
+	mov	eax, [api_s_field1]
+	cmp	eax, [api_entry_va]
+	jz	sd205_xor3
+	mov	eax, [safedisc_base]
 	add	eax, 2A059h
-	mov	[L_00419FD4], eax
-	push	offset L_00419F1C
+	mov	[ctx_eip], eax
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	SetThreadContext
-	jmp	L_00402E6C
-L_00402EF3:
-	call	L_00401316
+	jmp	sd205_xor1
+sd205_xor3:
+	call	rva_to_fileofs
 	push	dword ptr 0h
-	push	dword ptr [L_00419900]
+	push	dword ptr [api_entry_size]
 	push	edx
-	push	dword ptr [L_004198FC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [api_entry_va]
+	push	dword ptr [process_info]
 	call	ReadProcessMemory
-	mov	eax, [L_00419904]
+	mov	eax, [next_api_va]
 	test	eax, eax
-	jz	L_00402F5E
-	mov	[L_004198F8], eax
-	mov	eax, [L_00419BDC]
-	mov	[L_00419FD4], eax
-	mov	eax, [L_0041990C]
-	mov	[L_00419FE0], eax
+	jz	sd205_rebuild
+	mov	[api_node_va], eax
+	mov	eax, [proc_ep_va]
+	mov	[ctx_eip], eax
+	mov	eax, [api_node_save]
+	mov	[ctx_esp_area], eax
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	push	offset L_00419F1C
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	SetThreadContext
-	jmp	L_00402D7C
-L_00402F5E:
+	jmp	sd205_api_next
+sd205_rebuild:
 	push	dword ptr 0h
 	push	dword ptr 7h
 	push	offset L_0040F3D1
-	push	dword ptr [L_004198FC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [api_entry_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BE4]
+	mov	eax, [safedisc_base]
 	add	eax, 2A050h
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CF
 	push	eax
-	push	dword ptr [L_004105B0]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	mov	dword ptr [L_0041054A], 0h
-	jmp	L_00408B67
-L_00402FA6:
+	jmp	rebuild_exe_b
+sd205_done:
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
-	push	dword ptr [L_00419BDC]
-	push	dword ptr [L_004105B0]
+	push	dword ptr [proc_ep_va]
+	push	dword ptr [process_info]
 	call	WriteProcessMemory
-	mov	eax, [L_00419BDC]
-	mov	[L_00419FD4], eax
-	push	offset L_00419F1C
+	mov	eax, [proc_ep_va]
+	mov	[ctx_eip], eax
+	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
 	call	SetThreadContext
 	pusha
 	push	dword ptr 0h
-	push	offset L_0040FC14
-	push	offset L_00410330
+	push	offset sz_app_title
+	push	offset sz_err_dec_piece
 	push	dword ptr 0h
 	call	MessageBoxA
 	popa
-	mov	eax, [L_00419904]
-	mov	[L_004198F8], eax
+	mov	eax, [next_api_va]
+	mov	[api_node_va], eax
 	test	eax, eax
-	jz	L_00402F5E
-	jmp	L_00402D7C
-L_00403006:
+	jz	sd205_rebuild
+	jmp	sd205_api_next
+inject_sd202_dll:
 	pusha
-	mov	eax, offset L_0040FBBE
-	call	L_0040A108
+	mov	eax, offset sz_loading
+	call	set_status_text
 	popa
-	mov	esi, [L_00419BD0]
+	mov	esi, [pPEHdr]
 	mov	eax, 28h
-	imul	dword ptr [L_00419BBC]
+	imul	dword ptr [num_sections]
 	sub	eax, 28h
 	mov	ebx, [eax+esi+10Ch]
-	mov	[L_004198EC], ebx
+	mov	[data_sec_rawoff], ebx
 	mov	ebx, [eax+esi+104h]
-	mov	[L_004198E8], ebx
-	mov	edi, [L_00419BB4]
-	add	edi, [L_004198EC]
+	mov	[dw_data_sec_e8], ebx
+	mov	edi, [lpFileData]
+	add	edi, [data_sec_rawoff]
 	add	edi, 27Ch
 	mov	eax, [edi]
-	mov	ebx, [L_004198E8]
-	add	ebx, [L_00419BC4]
+	mov	ebx, [dw_data_sec_e8]
+	add	ebx, [image_base]
 	add	ebx, 27Ch
 	lea	eax, [eax+ebx+4h]
-	mov	[L_00419BE0], eax
+	mov	[proc_loader_va], eax
 	pusha
-	mov	ebx, [L_00419BCC]
-	mov	[L_0042590C], ebx
+	mov	ebx, [file_size]
+	mov	[copy_file_size], ebx
 	push	dword ptr 0h
 	push	ebx
 	push	dword ptr 1h
 	call	HeapCreate
-	mov	[L_00425910], eax
+	mov	[hHeap], eax
 	test	eax, eax
-	jz	L_00409E45
-	mov	eax, [L_00425910]
-	mov	ebx, [L_0042590C]
+	jz	err_heap_create
+	mov	eax, [hHeap]
+	mov	ebx, [copy_file_size]
 	push	ebx
 	push	dword ptr 0h
 	push	eax
 	call	HeapAlloc
 	mov	ebp, eax
-	mov	[L_00425914], ebp
+	mov	[lpFileCopy], ebp
 	test	ebp, ebp
-	jz	L_00409E4C
-	mov	esi, [L_00419BB4]
-	mov	edi, [L_00425914]
-	mov	ecx, [L_00419BCC]
+	jz	err_heap_alloc
+	mov	esi, [lpFileData]
+	mov	edi, [lpFileCopy]
+	mov	ecx, [file_size]
 	rep	movsb
 	popa
-	mov	edi, [L_00419BB4]
-	add	edi, [L_004198EC]
+	mov	edi, [lpFileData]
+	add	edi, [data_sec_rawoff]
 	add	edi, 273h
 	mov	eax, [L_0040F40A]
 	mov	[edi], eax
 	mov	ax, word ptr [L_0040F40E]
 	mov	word ptr [edi+4h], ax
-	mov	edi, [L_00419BB4]
-	add	edi, [L_004198EC]
+	mov	edi, [lpFileData]
+	add	edi, [data_sec_rawoff]
 	add	edi, 0F4Bh
 	mov	ecx, 0Bh
-	mov	esi, offset L_0040310F
+	mov	esi, offset sd202_dll_getip1
 	rep	movsb
-	jmp	L_0040311A
-L_0040310F:
-	call	L_00403114
-L_00403114:
-	push	offset L_00403185
+	jmp	write_load_library
+sd202_dll_getip1:
+	call	sd202_dll_getip2
+sd202_dll_getip2:
+	push	offset patch_lib_frame
 	ret

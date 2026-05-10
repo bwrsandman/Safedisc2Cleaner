@@ -1,4 +1,4 @@
-L_0040749C:
+memset_fill:
 	push	ebp
 	mov	ebp, esp
 	push	ebx
@@ -21,7 +21,7 @@ L_0040749C:
 	pop	ebx
 	pop	ebp
 	ret
-L_004074C8:
+xor_crypt_v1:
 	push	ebp
 	mov	ebp, esp
 	sub	esp, 10h
@@ -29,15 +29,15 @@ L_004074C8:
 	push	esi
 	push	edi
 	cmp	dword ptr [ebp+8h], 0h
-	jz	L_004074E3
+	jz	xc1_invalid
 	cmp	dword ptr [ebp+0Ch], 0h
-	jz	L_004074E3
+	jz	xc1_invalid
 	cmp	dword ptr [ebp+10h], 0h
-	jnz	L_004074EB
-L_004074E3:
+	jnz	xc1_init
+xc1_invalid:
 	xor	ax, ax
-	jmp	L_00407579
-L_004074EB:
+	jmp	xc1_ret
+xc1_init:
 	mov	eax, [ebp+0Ch]
 	shr	eax, 1
 	mov	[ebp-8h], eax
@@ -45,15 +45,15 @@ L_004074EB:
 	mov	[ebp-10h], ecx
 	mov	dword ptr [ebp-4h], 7A0D9153h
 	mov	dword ptr [ebp-0Ch], 0h
-	jmp	L_00407512
-L_00407509:
+	jmp	xc1_loop
+xc1_next:
 	mov	edx, [ebp-0Ch]
 	add	edx, 1h
 	mov	[ebp-0Ch], edx
-L_00407512:
+xc1_loop:
 	mov	eax, [ebp-0Ch]
 	cmp	eax, [ebp-8h]
-	jnc	L_00407575
+	jnc	xc1_done
 	mov	ecx, [ebp-10h]
 	mov	edx, [ecx]
 	xor	edx, [ebp-4h]
@@ -76,22 +76,22 @@ L_00407512:
 	push	eax
 	mov	ecx, [ebp-10h]
 	push	ecx
-	call	L_004062FF
+	call	tea_decrypt
 	add	esp, 8h
 	mov	edx, [ebp-10h]
 	add	edx, 8h
 	mov	[ebp-10h], edx
-	jmp	L_00407509
-L_00407575:
+	jmp	xc1_next
+xc1_done:
 	mov	ax, 1h
-L_00407579:
+xc1_ret:
 	pop	edi
 	pop	esi
 	pop	ebx
 	mov	esp, ebp
 	pop	ebp
 	ret
-L_00407580:
+xor_crypt_v2:
 	push	ebp
 	mov	ebp, esp
 	sub	esp, 10h
@@ -99,15 +99,15 @@ L_00407580:
 	push	esi
 	push	edi
 	cmp	dword ptr [ebp+8h], 0h
-	jz	L_0040759B
+	jz	xc2_invalid
 	cmp	dword ptr [ebp+0Ch], 0h
-	jz	L_0040759B
+	jz	xc2_invalid
 	cmp	dword ptr [ebp+10h], 0h
-	jnz	L_004075A3
-L_0040759B:
+	jnz	xc2_init
+xc2_invalid:
 	xor	ax, ax
-	jmp	L_00407631
-L_004075A3:
+	jmp	xc2_ret
+xc2_init:
 	mov	eax, [ebp+0Ch]
 	shr	eax, 1
 	mov	[ebp-8h], eax
@@ -115,15 +115,15 @@ L_004075A3:
 	mov	[ebp-10h], ecx
 	mov	dword ptr [ebp-4h], 0A0D91537h
 	mov	dword ptr [ebp-0Ch], 0h
-	jmp	L_004075CA
-L_004075C1:
+	jmp	xc2_loop
+xc2_next:
 	mov	edx, [ebp-0Ch]
 	add	edx, 1h
 	mov	[ebp-0Ch], edx
-L_004075CA:
+xc2_loop:
 	mov	eax, [ebp-0Ch]
 	cmp	eax, [ebp-8h]
-	jnc	L_0040762D
+	jnc	xc2_done
 	mov	ecx, [ebp-10h]
 	mov	edx, [ecx]
 	xor	edx, [ebp-4h]
@@ -146,22 +146,22 @@ L_004075CA:
 	push	eax
 	mov	ecx, [ebp-10h]
 	push	ecx
-	call	L_004062FF
+	call	tea_decrypt
 	add	esp, 8h
 	mov	edx, [ebp-10h]
 	add	edx, 8h
 	mov	[ebp-10h], edx
-	jmp	L_004075C1
-L_0040762D:
+	jmp	xc2_next
+xc2_done:
 	mov	ax, 1h
-L_00407631:
+xc2_ret:
 	pop	edi
 	pop	esi
 	pop	ebx
 	mov	esp, ebp
 	pop	ebp
 	ret
-L_00407638:
+xor_crypt_v3:
 	push	ebp
 	mov	ebp, esp
 	sub	esp, 14h
@@ -169,40 +169,40 @@ L_00407638:
 	push	esi
 	push	edi
 	cmp	dword ptr [ebp+8h], 0h
-	jz	L_0040764D
+	jz	xc3_invalid
 	cmp	dword ptr [ebp+10h], 0h
-	jnz	L_00407655
-L_0040764D:
+	jnz	xc3_init
+xc3_invalid:
 	xor	ax, ax
-	jmp	L_00407746
-L_00407655:
+	jmp	xc3_ret
+xc3_init:
 	mov	eax, [ebp+0Ch]
 	shr	eax, byte ptr 3h
 	mov	[ebp-10h], eax
 	cmp	dword ptr [ebp-10h], 0h
-	jnz	L_0040768E
+	jnz	xc3_main
 	mov	ecx, [ebp+0Ch]
 	push	ecx
 	mov	edx, [ebp+8h]
 	push	edx
-	call	L_0040774D
+	call	xor_crypt_str_v2
 	add	esp, 8h
 	and	eax, 0FFFFh
 	test	eax, eax
-	jnz	L_00407685
+	jnz	xc3_trivial
 	xor	ax, ax
-	jmp	L_00407746
-L_00407685:
+	jmp	xc3_ret
+xc3_trivial:
 	mov	ax, 1h
-	jmp	L_00407746
-L_0040768E:
+	jmp	xc3_ret
+xc3_main:
 	mov	eax, [ebp+0Ch]
 	xor	edx, edx
 	mov	ecx, 8h
 	div	ecx
 	mov	[ebp-0Ch], edx
 	cmp	dword ptr [ebp-0Ch], 0h
-	jz	L_004076C0
+	jz	xc3_loop_init
 	mov	edx, [ebp+0Ch]
 	mov	eax, [ebp+8h]
 	lea	ecx, [eax+edx-8h]
@@ -211,22 +211,22 @@ L_0040768E:
 	push	edx
 	mov	eax, [ebp-14h]
 	push	eax
-	call	L_004062FF
+	call	tea_decrypt
 	add	esp, 8h
-L_004076C0:
+xc3_loop_init:
 	mov	ecx, [ebp+8h]
 	mov	[ebp-14h], ecx
 	mov	dword ptr [ebp-4h], 7A1E9143h
 	mov	dword ptr [ebp-8h], 0h
-	jmp	L_004076DF
-L_004076D6:
+	jmp	xc3_loop
+xc3_next:
 	mov	edx, [ebp-8h]
 	add	edx, 1h
 	mov	[ebp-8h], edx
-L_004076DF:
+xc3_loop:
 	mov	eax, [ebp-8h]
 	cmp	eax, [ebp-10h]
-	jnc	L_00407742
+	jnc	xc3_done
 	mov	ecx, [ebp-14h]
 	mov	edx, [ecx]
 	xor	edx, [ebp-4h]
@@ -249,22 +249,22 @@ L_004076DF:
 	push	eax
 	mov	ecx, [ebp-14h]
 	push	ecx
-	call	L_004062FF
+	call	tea_decrypt
 	add	esp, 8h
 	mov	edx, [ebp-14h]
 	add	edx, 8h
 	mov	[ebp-14h], edx
-	jmp	L_004076D6
-L_00407742:
+	jmp	xc3_next
+xc3_done:
 	mov	ax, 1h
-L_00407746:
+xc3_ret:
 	pop	edi
 	pop	esi
 	pop	ebx
 	mov	esp, ebp
 	pop	ebp
 	ret
-L_0040774D:
+xor_crypt_str_v2:
 	push	ebp
 	mov	ebp, esp
 	sub	esp, 8h
@@ -272,24 +272,24 @@ L_0040774D:
 	push	esi
 	push	edi
 	cmp	dword ptr [ebp+8h], 0h
-	jz	L_00407762
+	jz	xcs2_invalid
 	cmp	dword ptr [ebp+0Ch], 8h
-	jc	L_00407767
-L_00407762:
+	jc	xcs2_init
+xcs2_invalid:
 	xor	ax, ax
-	jmp	L_004077B2
-L_00407767:
+	jmp	xcs2_ret
+xcs2_init:
 	mov	byte ptr [ebp-8h], 34h
 	mov	dword ptr [ebp-4h], 0h
-	jmp	L_0040777D
-L_00407774:
+	jmp	xcs2_loop
+xcs2_next:
 	mov	eax, [ebp-4h]
 	add	eax, 1h
 	mov	[ebp-4h], eax
-L_0040777D:
+xcs2_loop:
 	mov	ecx, [ebp-4h]
 	cmp	ecx, [ebp+0Ch]
-	jnc	L_004077AE
+	jnc	xcs2_done
 	mov	edx, [ebp+8h]
 	mov	al, byte ptr [edx]
 	xor	al, byte ptr [ebp-8h]
@@ -303,17 +303,17 @@ L_0040777D:
 	imul	eax, eax, 56h
 	add	eax, 32h
 	mov	byte ptr [ebp-8h], al
-	jmp	L_00407774
-L_004077AE:
+	jmp	xcs2_next
+xcs2_done:
 	mov	ax, 1h
-L_004077B2:
+xcs2_ret:
 	pop	edi
 	pop	esi
 	pop	ebx
 	mov	esp, ebp
 	pop	ebp
 	ret
-L_004077B9:
+xor_crypt_v4:
 	push	ebp
 	mov	ebp, esp
 	sub	esp, 14h
@@ -321,40 +321,40 @@ L_004077B9:
 	push	esi
 	push	edi
 	cmp	dword ptr [ebp+8h], 0h
-	jz	L_004077CE
+	jz	xc4_invalid
 	cmp	dword ptr [ebp+10h], 0h
-	jnz	L_004077D6
-L_004077CE:
+	jnz	xc4_init
+xc4_invalid:
 	xor	ax, ax
-	jmp	L_004078C7
-L_004077D6:
+	jmp	xc4_ret
+xc4_init:
 	mov	eax, [ebp+0Ch]
 	shr	eax, byte ptr 3h
 	mov	[ebp-10h], eax
 	cmp	dword ptr [ebp-10h], 0h
-	jnz	L_0040780F
+	jnz	xc4_main
 	mov	ecx, [ebp+0Ch]
 	push	ecx
 	mov	edx, [ebp+8h]
 	push	edx
-	call	L_004078CE
+	call	xor_decrypt_str
 	add	esp, 8h
 	and	eax, 0FFFFh
 	test	eax, eax
-	jnz	L_00407806
+	jnz	xc4_trivial
 	xor	ax, ax
-	jmp	L_004078C7
-L_00407806:
+	jmp	xc4_ret
+xc4_trivial:
 	mov	ax, 1h
-	jmp	L_004078C7
-L_0040780F:
+	jmp	xc4_ret
+xc4_main:
 	mov	eax, [ebp+0Ch]
 	xor	edx, edx
 	mov	ecx, 8h
 	div	ecx
 	mov	[ebp-0Ch], edx
 	cmp	dword ptr [ebp-0Ch], 0h
-	jz	L_00407841
+	jz	xc4_loop_init
 	mov	edx, [ebp+0Ch]
 	mov	eax, [ebp+8h]
 	lea	ecx, [eax+edx-8h]
@@ -363,22 +363,22 @@ L_0040780F:
 	push	edx
 	mov	eax, [ebp-14h]
 	push	eax
-	call	L_004062FF
+	call	tea_decrypt
 	add	esp, 8h
-L_00407841:
+xc4_loop_init:
 	mov	ecx, [ebp+8h]
 	mov	[ebp-14h], ecx
 	mov	dword ptr [ebp-4h], 1437A1E9h
 	mov	dword ptr [ebp-8h], 0h
-	jmp	L_00407860
-L_00407857:
+	jmp	xc4_loop
+xc4_next:
 	mov	edx, [ebp-8h]
 	add	edx, 1h
 	mov	[ebp-8h], edx
-L_00407860:
+xc4_loop:
 	mov	eax, [ebp-8h]
 	cmp	eax, [ebp-10h]
-	jnc	L_004078C3
+	jnc	xc4_done
 	mov	ecx, [ebp-14h]
 	mov	edx, [ecx]
 	xor	edx, [ebp-4h]
@@ -401,15 +401,15 @@ L_00407860:
 	push	eax
 	mov	ecx, [ebp-14h]
 	push	ecx
-	call	L_004062FF
+	call	tea_decrypt
 	add	esp, 8h
 	mov	edx, [ebp-14h]
 	add	edx, 8h
 	mov	[ebp-14h], edx
-	jmp	L_00407857
-L_004078C3:
+	jmp	xc4_next
+xc4_done:
 	mov	ax, 1h
-L_004078C7:
+xc4_ret:
 	pop	edi
 	pop	esi
 	pop	ebx
@@ -417,5 +417,5 @@ L_004078C7:
 	pop	ebp
 	ret
 
-; L_004078CE
+; xor_decrypt_str
 INCLUDE import_resolve.asm

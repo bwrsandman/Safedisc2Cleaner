@@ -1,4 +1,4 @@
-L_004062FF:
+tea_decrypt:
 	push	ebp
 	mov	ebp, esp
 	sub	esp, 10h
@@ -13,13 +13,13 @@ L_004062FF:
 	mov	edx, [L_0040F56B]
 	shl	edx, byte ptr 5h
 	mov	[ebp-4h], edx
-L_0040632B:
+tea_loop:
 	mov	eax, [ebp-10h]
 	mov	ecx, [ebp-10h]
 	sub	ecx, 1h
 	mov	[ebp-10h], ecx
 	test	eax, eax
-	jna	L_0040639C
+	jna	tea_done
 	mov	edx, [ebp-8h]
 	shl	edx, byte ptr 4h
 	mov	eax, [ebp+0Ch]
@@ -53,8 +53,8 @@ L_0040632B:
 	mov	eax, [ebp-4h]
 	sub	eax, [L_0040F56B]
 	mov	[ebp-4h], eax
-	jmp	L_0040632B
-L_0040639C:
+	jmp	tea_loop
+tea_done:
 	mov	ecx, [ebp+8h]
 	mov	edx, [ebp-8h]
 	mov	[ecx], edx
@@ -64,18 +64,18 @@ L_0040639C:
 	mov	esp, ebp
 	pop	ebp
 	ret
-L_004063B1:
+check_bit_table:
 	pusha
 	push	eax
 	mov	ecx, eax
 	shr	ecx, byte ptr 3h
-	mov	edi, offset L_00425754
-	mov	edx, [L_00419938]
+	mov	edi, offset section_map
+	mov	edx, [section_idx]
 	mov	edx, [edi+edx*4]
-	mov	eax, offset L_00411450
+	mov	eax, offset buf_import_rvas
 	mov	edx, [eax+edx*4]
-	add	edx, [L_0041991C]
-	add	edx, [L_00419BB4]
+	add	edx, [sd_data_rva]
+	add	edx, [lpFileData]
 	movzx	eax, byte ptr [edx+ecx]
 	mov	ecx, [esp]
 	and	ecx, 7h
@@ -86,7 +86,7 @@ L_004063B1:
 	test	eax, eax
 	popa
 	ret
-L_004063F2:
+load_and_decrypt:
 	push	ebp
 	mov	ebp, esp
 	sub	esp, 54h
@@ -110,7 +110,7 @@ L_004063F2:
 	push	edx
 	lea	eax, [ebp-50h]
 	push	eax
-	call	L_00407423
+	call	read_be_dwords
 	add	esp, 0Ch
 	mov	eax, 0D76AA478h
 	mov	[ebp-54h], eax
@@ -1512,7 +1512,7 @@ L_004063F2:
 	push	dword ptr 0h
 	lea	eax, [ebp-50h]
 	push	eax
-	call	L_0040749C
+	call	memset_fill
 	add	esp, 0Ch
 	pop	edi
 	pop	esi
@@ -1520,24 +1520,24 @@ L_004063F2:
 	mov	esp, ebp
 	pop	ebp
 	ret	word ptr 8h
-L_00407423:
+read_be_dwords:
 	push	ebp
 	mov	ebp, esp
 	sub	esp, 8h
 	mov	dword ptr [ebp-4h], 0h
 	mov	dword ptr [ebp-8h], 0h
-	jmp	L_0040744B
-L_00407439:
+	jmp	read_be_loop
+read_be_next:
 	mov	eax, [ebp-4h]
 	add	eax, 1h
 	mov	[ebp-4h], eax
 	mov	ecx, [ebp-8h]
 	add	ecx, 4h
 	mov	[ebp-8h], ecx
-L_0040744B:
+read_be_loop:
 	mov	edx, [ebp-8h]
 	cmp	edx, [ebp+10h]
-	jnc	L_00407498
+	jnc	read_be_done
 	mov	eax, [ebp+0Ch]
 	add	eax, [ebp-8h]
 	xor	ecx, ecx
@@ -1563,11 +1563,11 @@ L_0040744B:
 	mov	edx, [ebp-4h]
 	mov	eax, [ebp+8h]
 	mov	[eax+edx*4], ecx
-	jmp	L_00407439
-L_00407498:
+	jmp	read_be_next
+read_be_done:
 	mov	esp, ebp
 	pop	ebp
 	ret
 
-; L_0040749C
+; memset_fill
 INCLUDE import_parse.asm

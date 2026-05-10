@@ -20,7 +20,7 @@ L_00410562 LABEL DWORD
 	db	00h, 00h, 00h, 00h, 00h
 L_00410567 LABEL DWORD
 	db	00h
-L_00410568 LABEL DWORD
+startup_info LABEL DWORD
 	db	44h, 00h, 00h, 00h
 L_0041056C LABEL DWORD
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
@@ -28,7 +28,7 @@ L_0041056C LABEL DWORD
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
 	db	00h, 00h, 00h, 00h
-L_004105B0 LABEL DWORD
+process_info LABEL DWORD
 	db	00h, 00h, 00h, 00h
 L_004105B4 LABEL DWORD
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h

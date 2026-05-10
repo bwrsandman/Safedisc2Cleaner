@@ -1,51 +1,51 @@
-L_0040F573 LABEL DWORD
+fmt_version LABEL DWORD
 	db	'v%.1u.%.2u.%.3u', 00h
-L_0040F583 LABEL DWORD
+fmt_progress LABEL DWORD
 	db	' - %.2u of %.2u', 00h
-L_0040F593 LABEL DWORD
+sz_MainDlg LABEL DWORD
 	db	'MainDlg', 00h
-L_0040F59B LABEL DWORD
+sz_ParamDlg LABEL DWORD
 	db	'ParamDlg', 00h, 0D6h, 0F9h, 40h, 00h
-L_0040F5A8 LABEL DWORD
+n_tick_divisor LABEL DWORD
 	db	03h, 00h, 00h, 00h
-L_0040F5AC LABEL DWORD
+md5_init_state1 LABEL DWORD
 	db	01h, 23h, 45h, 67h, 89h, 0ABh, 0CDh, 0EFh, 0FEh, 0DCh, 0BAh, 98h, 76h, 54h, 32h, 10h
 	db	00h, 02h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 80h, 00h, 00h, 00h
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
 	db	20h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
-L_0040F60C LABEL DWORD
+md5_init_state2 LABEL DWORD
 	db	01h, 23h, 45h, 67h, 89h, 0ABh, 0CDh, 0EFh, 0FEh, 0DCh, 0BAh, 98h, 76h, 54h, 32h, 10h
 	db	00h, 02h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
 	db	00h, 00h, 00h, 00h, 80h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
 	db	60h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
-L_0040F66C LABEL DWORD
+sz_Woohoo LABEL DWORD
 	db	'Woohoo', 00h
-L_0040F673 LABEL DWORD
+sz_done_exe LABEL DWORD
 	db	'SD2Cleaned.exe created. Please test it !', 00h
-L_0040F69C LABEL DWORD
+sz_done_dll LABEL DWORD
 	db	'SD2Cleaned.dll created. Please rename it & test it !', 0Ah, 0Ah
 	db	'If you want to unwrap another file, please restart the program.', 00h
-L_0040F712 LABEL DWORD
+sz_done_nocd LABEL DWORD
 	db	'*_NoCD_Loader.exe created. Please test it!', 00h
-L_0040F73D LABEL DWORD
+sz_kernel32 LABEL DWORD
 	db	'kernel32.dll', 00h
-L_0040F74A LABEL DWORD
+sz_ExitProcess LABEL DWORD
 	db	'ExitProcess', 00h
-L_0040F756 LABEL DWORD
+sz_spaces LABEL DWORD
 	db	'            '
-L_0040F762 LABEL DWORD
+sz_nocd_suffix LABEL DWORD
 	db	'_NoCD_Loader.exe', 00h
-L_0040F773 LABEL DWORD
+sz_out_exe LABEL DWORD
 	db	'SD2cleaned.exe', 00h
-L_0040F782 LABEL DWORD
+sz_out_dll LABEL DWORD
 	db	'SD2cleaned.dll', 00h
-L_0040F791 LABEL DWORD
+sz_About LABEL DWORD
 	db	'About', 00h
-L_0040F797 LABEL DWORD
+sz_about_text LABEL DWORD
 	db	'Safedisc 2 Cleaner (c) r!sc, waste_me & bOOls eYe, 9 feb - 16 oct 2002', 0Ah, 0Ah
 	db	'Most code by r!sc, SD v2.51.2x key stuff by waste_me & CirKutz', 0Ah
 	db	'Has also some code by dec0de12 (from his Safedisc Analyser)', 0Ah
@@ -57,168 +57,168 @@ L_0040F797 LABEL DWORD
 	db	'I am NOT responsible for any damage this tool may cause.', 0Ah
 	db	'Use it at your own risk.', 0Ah, 0Ah
 	db	'Read Safedisc2Cleaner.html for use & troubleshooting.', 00h
-L_0040F9D6 LABEL DWORD
+sz_status_idle LABEL DWORD
 	db	'Press Unwrap to open protected file.', 00h
-L_0040F9FB LABEL DWORD
+sz_reading_file LABEL DWORD
 	db	'Reading file...', 00h
-L_0040FA0B LABEL DWORD
+sz_scanning_ver LABEL DWORD
 	db	'Scanning for version...', 00h
-L_0040FA23 LABEL DWORD
+sz_status_creating_process LABEL DWORD
 	db	'Creating process...', 00h
-L_0040FA37 LABEL DWORD
+sz_status_gathering_info LABEL DWORD
 	db	'Gathering information...', 00h
-L_0040FA50 LABEL DWORD
+sz_creating_keys LABEL DWORD
 	db	'Creating keys...', 00h
-L_0040FA61 LABEL DWORD
+sz_decrypting LABEL DWORD
 	db	'Decrypting code & data...', 00h
-L_0040FA7B LABEL DWORD
+sz_reading_sections LABEL DWORD
 	db	'Reading sections (Your system may freeze for a while)', 00h
-L_0040FAB1 LABEL DWORD
+sz_gather_rebuild LABEL DWORD
 	db	'Gathering information to rebuild...', 00h
-L_0040FAD5 LABEL DWORD
+sz_decrypting_api LABEL DWORD
 	db	'Decrypting API stuff'
-L_0040FAE9 LABEL DWORD
+buf_api_status LABEL DWORD
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
-L_0040FAF9 LABEL DWORD
+sz_preparing LABEL DWORD
 	db	'Preparing to rebuild...', 00h
-L_0040FB11 LABEL DWORD
+sz_dec_imports LABEL DWORD
 	db	'Decrypting imports...', 00h
-L_0040FB27 LABEL DWORD
+sz_demangling LABEL DWORD
 	db	'Demangling API...', 00h
-L_0040FB39 LABEL DWORD
+sz_fixing_opcodes LABEL DWORD
 	db	'Fixing calls & opcodes...', 00h
-L_0040FB53 LABEL DWORD
+sz_fixing_calls LABEL DWORD
 	db	'Fixing calls...', 00h
-L_0040FB63 LABEL DWORD
+sz_fixing_jumptbl LABEL DWORD
 	db	'Fixing references to stxt774 jump table...', 00h
-L_0040FB8E LABEL DWORD
+sz_removing_data LABEL DWORD
 	db	'Removing obsolete data...', 00h
 	db	'Writing file...', 00h
-L_0040FBB8 LABEL DWORD
+sz_done LABEL DWORD
 	db	'Done!', 00h
-L_0040FBBE LABEL DWORD
+sz_loading LABEL DWORD
 	db	'Loading & decrypting...', 00h
-L_0040FBD6 LABEL DWORD
+sz_waiting LABEL DWORD
 	db	'Waiting for user intervention to finish...', 00h
-L_0040FC01 LABEL DWORD
+sz_creating_loader LABEL DWORD
 	db	'Creating Loader...', 00h
-L_0040FC14 LABEL DWORD
+sz_app_title LABEL DWORD
 	db	'Safedisc 2 Cleaner', 00h
-L_0040FC27 LABEL DWORD
+sz_infected_with LABEL DWORD
 	db	'This file is infected with Safe'
-L_0040FC46 LABEL DWORD
+buf_disc_cast LABEL DWORD
 	db	'disc '
-L_0040FC4B LABEL DWORD
+msg_clean_prompt LABEL DWORD
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 0Ah, 0Ah
 	db	'Press OK to clean the file :-)', 00h
-L_0040FC78 LABEL DWORD
+sz_safedisc_prefix LABEL DWORD
 	db	'Safedisc '
-L_0040FC81 LABEL DWORD
+msg_detected LABEL DWORD
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, ' detected.', 0Ah, 0Ah
 	db	'Please use unSafedisc by r!sc', 0Ah
 	db	'or Safedisc Annihilator by ArthaXerXes', 0Ah
 	db	'to remove the protection.', 00h
-L_0040FCF8 LABEL DWORD
+sz_already_cleaned LABEL DWORD
 	db	'Although the Safedisc tag has been found,', 0Ah
 	db	'the entry point doesn''t refer to Safedisc code.', 0Ah
 	db	'Probably this file has already been cleaned.', 00h
-L_0040FD7F LABEL DWORD
+sz_not_sd2 LABEL DWORD
 	db	'This file is not protected with Safedisc 2.', 00h
-L_0040FDAB LABEL DWORD
+sz_dll_protected LABEL DWORD
 	db	'DLL files protected with Safedisc '
-L_0040FDCD LABEL DWORD
+msg_dll_unsupported LABEL DWORD
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, ' are not supported yet.', 0Ah
 	db	'Please report this.', 00h
-L_0040FE05 LABEL DWORD
+sz_safecast_prefix LABEL DWORD
 	db	'Safecast '
-L_0040FE0E LABEL DWORD
+msg_safecast_unsupported LABEL DWORD
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
 	db	' DLL''s are not supported yet!', 00h
-L_0040FE38 LABEL DWORD
+sz_safe_prefix LABEL DWORD
 	db	'Safe'
-L_0040FE3C LABEL DWORD
+buf_disc_cast2 LABEL DWORD
 	db	'disc '
-L_0040FE41 LABEL DWORD
+msg_unknown_rev LABEL DWORD
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, ' detected.', 0Ah
 	db	'This is an unknown revision number.', 0Ah
 	db	'Please report this.', 0Ah, 0Ah
 	db	'I will try to clean this file,', 0Ah
 	db	'but it may end in unpredictable results...', 00h
-L_0040FEDB LABEL DWORD
+sz_safedisc_prefix2 LABEL DWORD
 	db	'Safedisc '
-L_0040FEE4 LABEL DWORD
+msg_ver_unsupported LABEL DWORD
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, ' detected.', 0Ah
 	db	'This version is not supported yet!', 0Ah
 	db	'Please report this.', 00h
-L_0040FF32 LABEL DWORD
+sz_safedisc_prefix3 LABEL DWORD
 	db	'Safedisc '
-L_0040FF3B LABEL DWORD
+msg_files_unsupported LABEL DWORD
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h
 	db	' protected files are not supported yet!', 00h
-L_0040FF6F LABEL DWORD
+sz_bad_extension LABEL DWORD
 	db	'Filename doesn''t end with EXE or DLL.', 0Ah
 	db	'Please rename the file and try again.', 00h
-L_0040FFBB LABEL DWORD
+sz_infected_nocd LABEL DWORD
 	db	'This file is infected with Safedisc '
-L_0040FFDF LABEL DWORD
+msg_nocd_prompt LABEL DWORD
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 0Ah, 0Ah
 	db	'Please remove/unmount any CD-ROM from your drives.', 0Ah
 	db	'Then press OK to attempt to create a No-CD Loader.', 00h
-L_00410053 LABEL DWORD
+sz_infected_unwrap LABEL DWORD
 	db	'This file is infected with Safedisc '
-L_00410077 LABEL DWORD
+msg_unwrap_prompt LABEL DWORD
 	db	00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 0Ah, 0Ah
 	db	'Please remove/unmount any CD-ROM from your drives.', 0Ah
 	db	'Then press OK to try to unwrap the file.', 00h
-L_004100E1 LABEL DWORD
+sz_err_open LABEL DWORD
 	db	'Can''t open file!', 00h
-L_004100F2 LABEL DWORD
+sz_err_not_pe LABEL DWORD
 	db	'This is not a valid PE file.', 00h
-L_0041010F LABEL DWORD
+sz_err_no_mem LABEL DWORD
 	db	'Cannot allocate memory!', 00h
-L_00410127 LABEL DWORD
+sz_err_read LABEL DWORD
 	db	'Cannot read from encrypted file.', 00h
-L_00410148 LABEL DWORD
+sz_err_no_ep LABEL DWORD
 	db	'Problem finding original entrypoint.', 00h
-L_0041016D LABEL DWORD
+sz_err_no_api LABEL DWORD
 	db	'Error locating missing API pointers.', 00h
-L_00410192 LABEL DWORD
+sz_err_loadlib LABEL DWORD
 	db	'LoadLibrary failed!', 00h
-L_004101A6 LABEL DWORD
+sz_err_dec_api LABEL DWORD
 	db	'Unable to decrypt API stuff!', 00h
-L_004101C3 LABEL DWORD
+sz_err_jumptbl LABEL DWORD
 	db	'stxt774 jump table error.', 0Ah
 	db	'Please report this.', 00h
-L_004101F1 LABEL DWORD
+sz_warn_jumptbl LABEL DWORD
 	db	'Warning: error in stxt774 jump table.', 00h
-L_00410217 LABEL DWORD
+sz_err_main_dll LABEL DWORD
 	db	'Unable to get main DLL''s image base.'
-L_0041023B LABEL DWORD
+buf_main_dll_nl LABEL DWORD
 	db	00h, 'Please get all required DLL''s and try again.', 00h
-L_00410269 LABEL DWORD
+sz_err_2nd_dll LABEL DWORD
 	db	'Unable to get 2nd DLL''s image base.', 00h
-L_0041028D LABEL DWORD
+sz_err_ctx_loop LABEL DWORD
 	db	'Main Context Loop error.'
-L_004102A5 LABEL DWORD
+buf_ctx_loop_nl LABEL DWORD
 	db	00h, 'Please get all required DLL''s and try again.', 00h
-L_004102D3 LABEL DWORD
+sz_err_tea_key LABEL DWORD
 	db	'Unable to get TEA key.', 00h
-L_004102EA LABEL DWORD
+sz_err_init_keys LABEL DWORD
 	db	'Unable to get initial keys!', 00h
-L_00410306 LABEL DWORD
+sz_err_heap_create LABEL DWORD
 	db	'Cannot create heap!', 00h
-L_0041031A LABEL DWORD
+sz_err_heap_alloc LABEL DWORD
 	db	'Cannot allocate heap!', 00h
-L_00410330 LABEL DWORD
+sz_err_dec_piece LABEL DWORD
 	db	'Unable to decrypt this piece of API stuff.', 0Ah, 0Ah
 	db	'Decrypting & rebuilding will continue,', 0Ah
 	db	'but there might be some malfunctions in the unwrapped file.', 00h
-L_004103BF LABEL DWORD
+sz_err_not_done LABEL DWORD
 	db	'Process not finished successfully.', 0Ah, 0Ah
 	db	'License must be still valid', 0Ah
 	db	'or you must have a valid response code', 0Ah
 	db	'in order to create a cleaned file.', 00h
-L_00410449 LABEL DWORD
+sz_dialog_strings LABEL DWORD
 	db	'Unable to create a Loader for this file!', 00h
 	db	'Safedisc 2 protected exe/dll', 00h
 	db	'*.exe;*.dll', 00h
