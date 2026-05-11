@@ -1,6 +1,6 @@
-# SafeDisc2Cleaner v1.2 — Reassembly
+# SafeDisc2Cleaner v1.2 -- Reassembly
 
-Byte-for-byte reassembly of SafeDisc2Cleaner v1.2 (2001–2003, r!sc / waste_me / bOOls eYe).
+Byte-for-byte reassembly of SafeDisc2Cleaner v1.2 (2001-2003, r!sc / waste_me / bOOls eYe).
 
 **Compiler:** TASM 5.0 + TLINK32 (Borland Turbo Assembler)  
 **Language:** x86 Win32 assembly  
@@ -11,7 +11,7 @@ Byte-for-byte reassembly of SafeDisc2Cleaner v1.2 (2001–2003, r!sc / waste_me 
 ```
 orig/                       Packed original exe (UPX)
 res/                        Resource sources (.rc, .bmp, .ico)
-scripts/                    make_asm.py — RE tool: ndisasm output → TASM
+scripts/                    make_asm.py -- RE tool: ndisasm output -> TASM
 build/                      Build artifacts (gitignored)
 build.py                    Cross-platform build + verify script
 src/
@@ -54,9 +54,9 @@ Entry point, section sizes, and virtual addresses match exactly.
 | Tool    | Source                                                                       |
 |---------|------------------------------------------------------------------------------|
 | Python  | python.org (3.8+)                                                            |
-| upx     | `apt install upx` / `brew install upx` / upx.github.io                     |
-| TASM    | https://github.com/qb40/tasm/releases/download/1.0.0/tasm.zip               |
-| wine    | Linux/macOS only — `apt install wine` / `brew install wine`                 |
+| upx     | `apt install upx` / `brew install upx` / upx.github.io                       |
+| TASM    | https://github.com/qb40/tasm/releases/download/1.0.0/tasm.zip                |
+| wine    | Linux/macOS only -- `apt install wine` / `brew install wine`                 |
 
 ## Quick start
 
@@ -64,11 +64,30 @@ Entry point, section sizes, and virtual addresses match exactly.
 python3 build.py --tasm /path/to/tasm   # directory containing BIN/ and LIB/
 ```
 
-On Windows, wine is not needed — TASM runs natively:
+On Windows, wine is not needed -- TASM runs natively:
 
 ```cmd
 python build.py --tasm C:\tasm
 ```
+
+## Tests
+
+Two TASM-built console exes exercise the assembly with deterministic inputs and
+dump results to stdout. Captured output is committed under `tests/vectors/` and
+serves as the known-answer reference for future ports.
+
+```sh
+python3 tests/build_tests.py --tasm /path/to/tasm
+```
+
+- `tests/test_runner.asm` -- self-contained runner that copies pure PROCs
+  verbatim from `src/` (crypto primitives, PE section walks, Lehmer RNG, MD5,
+  TEA, etc.). Output: `tests/vectors/asm_output.txt`.
+- `tests/heavy_runner.asm` -- pulls the full `src/` tree via a single
+  `INCLUDE patches.asm` and stubs out `set_status_text`, error handlers, and
+  dialog constants so the chain assembles. Exercises orchestration routines
+  (decrypt_imports, demangle, fix_opcodes, fix_calls, ...) against synthetic
+  fixtures. Output: `tests/vectors/heavy_output.txt`.
 
 ## About
 

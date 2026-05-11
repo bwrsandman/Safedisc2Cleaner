@@ -1,0 +1,52 @@
+decrypt_imports_v1_t1 1-sec pe_dir_size=0x1500 buf_proc_mem[0]=0x12345678 terminator descriptor
+  import_base_adj: 00 0c 00 00
+  pe_dir_size (now fileofs): 00 09 00 00
+  import_sec_off: 00 10 00 00
+  import_sec_size: 00 10 00 00
+  import_sec_va: 00 04 00 00
+  L_00410567: b9
+decrypt_imports_v2_t1 same fixture as v1
+  import_base_adj: 00 0c 00 00
+  pe_dir_size (now fileofs): 00 09 00 00
+  import_sec_off: 00 10 00 00
+  import_sec_size: 00 10 00 00
+  import_sec_va: 00 04 00 00
+  L_00410567: b9
+decrypt_imports_v3_t1 same fixture as v1
+  import_base_adj: 00 0c 00 00
+  pe_dir_size (now fileofs): 00 09 00 00
+  import_sec_off: 00 10 00 00
+  import_sec_size: 00 10 00 00
+  import_sec_va: 00 04 00 00
+  L_00410567: 00
+decrypt_imports_v4_t1 same fixture as v1
+  import_base_adj: 00 0c 00 00
+  pe_dir_size (now fileofs): 00 09 00 00
+  import_sec_off: 00 10 00 00
+  import_sec_size: 00 10 00 00
+  import_sec_va: 00 04 00 00
+  L_00410567: 00
+demangle_api_t1 terminator descriptor
+  sort_iat_base: 00 00 00 00
+  sort_iat_count: 00 00 00 00
+demangle_imports_t1 empty import_dll_ptrs + terminator descriptor
+  sort_iat_base: 00 00 00 00
+  sort_iat_count: 00 00 00 00
+fix_opcodes_t1 3 sections empty content
+  heavy_fixture[0..0x40]: 00 00 00 00 00 00 00 00 00 00 00 00 00 10 00 00 00 10 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+fix_calls_v1_t1 3 sections empty content
+  heavy_fixture[0..0x40]: 00 00 00 00 00 00 00 00 00 00 00 00 00 10 00 00 00 10 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 00 00 01 00 00 00 05 00 00
+fix_calls_v2_t1 3 sections empty content
+  heavy_fixture[0..0x40]: 00 00 00 00 00 00 00 00 00 00 00 00 00 10 00 00 00 10 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 00 00 01 00 00 00 05 00 00
+fix_calls_v3_t1 3 sections empty content
+  heavy_fixture[0..0x40]: 00 00 00 00 00 00 00 00 00 00 00 00 00 10 00 00 00 10 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 00 00 01 00 00 00 05 00 00
+fix_calls_v4_t1 3 sections empty content
+  heavy_fixture[0..0x40]: 00 00 00 00 00 00 00 00 00 00 00 00 00 10 00 00 00 10 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 00 00 01 00 00 00 05 00 00
+fix_calls_v5_t1 3 sections empty content
+  heavy_fixture[0..0x40]: 00 00 00 00 00 00 00 00 00 00 00 00 00 10 00 00 00 10 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 20 00 00 00 01 00 00 00 05 00 00
+walk_api_chain_v1_t1 zero buffer (single iter)
+  api_struct[0..0x40]: 00 00 00 00 00 00 00 00 00 00 00 00 00 10 00 00 00 10 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+walk_api_chain_v2_t1 zero buffer (single iter)
+  api_struct[0..0x40]: 00 00 00 00 00 00 00 00 00 00 00 00 00 10 00 00 00 10 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+walk_api_chain_v3_t1 zero buffer (single iter)
+  api_struct[0..0x40]: 00 00 00 00 00 00 00 00 00 00 00 00 00 10 00 00 00 10 00 00 03 00 15 bf 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00

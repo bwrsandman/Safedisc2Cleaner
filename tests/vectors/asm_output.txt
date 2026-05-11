@@ -1,0 +1,54 @@
+memset_fill_t1 dst=zeros len=8 val=0xAB
+out: ab ab ab ab ab ab ab ab
+memset_fill_t2 dst=zeros len=13 val=0x55
+out: 55 55 55 55 55 55 55 55 55 55 55 55 55
+xor_crypt_str_v2_t1 in=zeros len=7
+out: 34 aa 4e 66 76 d6 16
+xor_decrypt_str_t1 in=zeros len=7
+out: 56 00 34 5c 2c cc 0c
+tea_decrypt_t1 block=12345678_9ABCDEF0 key=zeros
+out: ee c2 75 f7 28 98 66 7a
+tea_decrypt_t2 block=AAAAAAAA_55555555 key={1,2,3,4}
+out: 47 0f 7e 76 96 8b 99 57
+xor_crypt_v1_t1 buf=zeros[16] tea_key=zeros
+out: 24 15 2b 74 0d 6d f4 77 02 99 d3 a3 51 08 3a 08
+xor_crypt_v2_t1 buf=zeros[16] tea_key=zeros
+out: 16 7f e4 34 cc fc 0d c1 51 e2 2f c6 08 7b f3 88
+xor_crypt_v3_t1 buf=zeros[16] tea_key=zeros
+out: 97 44 8f 49 5e 4a 6d 76 da 3e ea b2 62 84 43 40
+xor_crypt_v3_t2 buf=zeros[5] (str fallback)
+out: 34 aa 4e 66 76
+xor_crypt_v4_t1 buf=zeros[16] tea_key=zeros
+out: 74 63 7a 90 8f 87 86 f3 b0 d4 20 d3 f8 bd 3d a1
+xor_crypt_v4_t2 buf=zeros[5] (str fallback)
+out: 56 00 34 5c 2c
+read_be_dwords_t1 src=DEADBEEF_CAFEBABE_11223344_55667788 len=16
+out: de ad be ef ca fe ba be 11 22 33 44 55 66 77 88
+xor_decrypt_struct_t1 [0]=CAFEBABE [1..]=1..0x1A
+out: be ba fe ca bf ba fe ca 7e 75 fd 95 39 30 fc 60 fc ea fa 2b b3 a5 f9 f6 72 60 f8 c1 35 1b f7 8c f8 d5 f5 57 a7 90 f4 22 66 4b f3 ed 21 06 f2 b8 e4 c0 f0 83 ab 7b ef 4e 6a 36 ee 19 2d f1 ec e4 f0 ab eb af 8f 66 ea 7a 4e 21 e9 45 09 dc e7 10 cc 96 e6 db 83 51 e5 a6 42 0c e4 71 05 c7 e2 3c c8 81 e1 07 97 3c e0 d2 56 f7 de 9d
+rva_to_fileofs_t1 va=0x401234 (sec0 RVA 0x1234)
+out: 34 06 10 00
+rva_to_fileofs_t2 va=0x403500 (sec1 RVA 0x3500)
+out: 00 25 10 00
+decrypt_key_block_t1 tgt=AABBCCDD... src=1..8
+out: 53 f9 60 8b 10 bd bd 56 d9 71 e8 03 96 35 24 cf
+sort_by_rol_t1 count=8 seed=0x12345678
+out: 02 00 00 00 07 00 00 00 03 00 00 00 06 00 00 00 05 00 00 00 04 00 00 00 01 00 00 00 00 00 00 00
+decrypt_key_table_t1 buf_xor_key2[0..0x1F]
+out: 8b 83 6f 7c db 83 6f 7c c3 83 6f 7c c3 83 6f 7c 8b 83 6f 7c db 83 6f 7c c3 83 6f 7c c3 83 6f 7c
+decrypt_key_table_t1 buf_xor_key3[0..0x1F]
+out: 00 00 00 00 18 00 00 00 00 00 00 00 18 00 00 00 00 00 00 00 18 00 00 00 00 00 00 00 18 00 00 00
+copy_key_data_t1 count=3 src=AAAA_BBBB_CCCC stride=8
+out: aa aa aa aa bb bb bb bb cc cc cc cc 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+find_api_table_v1_t1 count=2 entries={0x12345678, 0xDEADBEEF}
+out: 78 56 34 12 ef be ad de 00 00 00 00
+find_api_table_v2_t1 count=4 entries={A1...D4 repeating}
+out: a1 aa aa aa b2 bb bb bb c3 cc cc cc d4 dd dd dd 00 00 00 00
+load_and_decrypt_t1 state=MD5_IV msg=zeros[64]
+out: ac 1d 1f 03 d0 8e a5 6e b7 67 ab 1f 91 77 31 74
+load_and_decrypt_t2 state=MD5_IV msg=1..64
+out: c1 09 6d 8c 19 38 80 0b 1e dc 49 cf 3c 08 e4 cb
+check_bit_table_t1 bitmap[0]=0xA5 bitmap[1]=0xFF bits=0..15
+out: 01 00 01 00 00 01 00 01 01 01 01 01 01 01 01 01
+xor_decrypt_chain_t1 key=DEADBEEF ct=1..0x20
+out: ef be ad de 97 e8 12 b2 3f 12 78 85 e7 3b dd 58 8f 65 42 2c 37 8f a7 ff df b8 0c d3 87 e2 71 a6 2f 0c d7 79 c7 35 3c 4d 7f 5f a1 20 17 89 06 f4 cf b2 6b c7 67 dc d0 9a 1f 06 36 6e b7 2f 9b 41 4f 59 00 15 17 83 65 e8 bf ac ca bb 47 d6 2f 8f ef ff 94 62 b7 29 fa 35 5f 53 5f 09 e7 7c c4 dc 8f a6 29 b0 27 d0 8e 83 ff f9 f3 56 97 23 59 2a 2f 4d be fd c7 76 23 d1 9f a0 88 a4 37 ca ed 77 ef f3 52 4b
