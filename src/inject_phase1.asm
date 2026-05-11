@@ -1,3 +1,6 @@
+; gather_api_info -- traverse SafeDisc API node chain in target process,
+; decrypt each 0x190-byte node, filter real-vs-stub entries by leading opcode pattern,
+; record decrypted RVAs to buf_dec_ptrs
 gather_api_info:
 	pusha
 	mov	eax, offset sz_status_gathering_info
@@ -12,7 +15,7 @@ gai_loop:
 	mov	eax, [api_node_va]
 	add	eax, [image_base]
 	push	dword ptr 0h
-	push	dword ptr 190h
+	push	dword ptr 190h			; sizeof API_NODE
 	push	offset api_struct
 	push	eax
 	push	dword ptr [process_info]
@@ -36,17 +39,18 @@ gai_store:
 	mov	[api_entry_size], ebx
 	call	rva_to_fileofs
 	mov	eax, edx
-	cmp	word ptr [eax], 0B850h
+	; filter stub entry points by leading opcode (skip = injected stub, not real export)
+	cmp	word ptr [eax], 0B850h		; PUSH eax + MOV eax,imm32
 	jz	gai_next
-	cmp	word ptr [eax], 0BB53h
+	cmp	word ptr [eax], 0BB53h		; PUSH ebx + MOV ebx,imm32
 	jz	gai_next
-	cmp	word ptr [eax], 0B951h
+	cmp	word ptr [eax], 0B951h		; PUSH ecx + MOV ecx,imm32
 	jz	gai_next
-	cmp	word ptr [eax], 0BA52h
+	cmp	word ptr [eax], 0BA52h		; PUSH edx + MOV edx,imm32
 	jz	gai_next
-	cmp	byte ptr [eax], 0E9h
+	cmp	byte ptr [eax], 0E9h		; JMP rel32
 	jz	gai_next
-	cmp	byte ptr [eax], 68h
+	cmp	byte ptr [eax], 68h		; PUSH imm32
 	jz	gai_next
 	mov	eax, [api_count]
 	mov	ebx, [L_0041055E]
@@ -947,7 +951,7 @@ gai_api_warn2:
 	popa
 	jmp	gai_api_loop
 decrypt_api_entries:
-	mov	dword ptr [buf_api_status], 202E2E2Eh
+	mov	dword ptr [buf_api_status], ' ...'	; '... ' in memory (status suffix)
 	mov	eax, offset sz_decrypting_api
 	call	set_status_text
 	mov	eax, [safedisc_base]
@@ -1157,7 +1161,7 @@ sd202_ep2_hit:
 	jmp	read_and_rebuild
 inject_sd205_exe:
 	mov	byte ptr [buf_ctx_loop_nl], 0Ah
-	mov	dword ptr [buf_api_status], 202E2E2Eh
+	mov	dword ptr [buf_api_status], ' ...'	; '... ' in memory (status suffix)
 	call	spawn_target
 	mov	eax, [ep_byte]
 	sub	eax, 1FDh
@@ -1356,13 +1360,13 @@ sd205_find_key4:
 sd205_wait_api:
 	mov	esi, [edi+0Ch]
 	add	esi, ebx
-	cmp	dword ptr [esi], 4E52454Bh
+	cmp	dword ptr [esi], 'NREK'		; 'KERN' in memory
 	jz	sd205_api_loop
-	cmp	dword ptr [esi], 52455355h
+	cmp	dword ptr [esi], 'RESU'		; 'USER' in memory
 	jz	sd205_api_loop
-	cmp	dword ptr [esi], 6E72656Bh
+	cmp	dword ptr [esi], 'nrek'		; 'kern' in memory
 	jz	sd205_api_loop
-	cmp	dword ptr [esi], 72657375h
+	cmp	dword ptr [esi], 'resu'		; 'user' in memory
 	jz	sd205_api_loop
 	add	edi, 14h
 	jmp	sd205_wait_api

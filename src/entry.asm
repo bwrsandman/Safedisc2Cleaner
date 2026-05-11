@@ -8,7 +8,7 @@ spawn_target:
 	push	offset startup_info	; lpStartupInfo
 	push	dword ptr 0h		; lpCurrentDirectory
 	push	dword ptr 0h		; lpEnvironment
-	push	dword ptr 4h		; dwCreationFlags — CREATE_SUSPENDED
+	push	dword ptr 4h		; dwCreationFlags -- CREATE_SUSPENDED
 	push	dword ptr 0h		; bInheritHandles
 	push	dword ptr 0h		; lpThreadAttributes
 	push	dword ptr 0h		; lpProcessAttributes

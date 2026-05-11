@@ -8,6 +8,8 @@ sz_ParamDlg LABEL DWORD
 	db	'ParamDlg', 00h, 0D6h, 0F9h, 40h, 00h
 n_tick_divisor LABEL DWORD
 	db	03h, 00h, 00h, 00h
+; MD5 initial state (A=0x67452301, B=0xEFCDAB89, C=0x98BADCFE, D=0x10325476)
+; followed by padded message block for fix_opcodes call hash matching
 md5_init_state1 LABEL DWORD
 	db	01h, 23h, 45h, 67h, 89h, 0ABh, 0CDh, 0EFh, 0FEh, 0DCh, 0BAh, 98h, 76h, 54h, 32h, 10h
 	db	00h, 02h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 00h, 80h, 00h, 00h, 00h

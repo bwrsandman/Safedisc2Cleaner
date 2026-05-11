@@ -1,3 +1,5 @@
+; sort_import_tbl -- reorder kernel32/user32 IAT entries by sort_index_tbl permutation
+; copies IAT -> sorted_iat, remaps via sort_index_tbl, copies back
 sort_import_tbl:
 	pusha
 	xor	eax, eax
@@ -25,6 +27,8 @@ sit_found:
 	rep	movsd
 	popa
 	ret
+; patch_import_tbl -- walk IMAGE_IMPORT_DESCRIPTOR list, record kernel32/user32 IAT RVA bounds
+; kernel32 ranges -> buf_256b4 / buf_256b8 ; user32 ranges -> buf_256d4 / buf_256f0
 patch_import_tbl:
 	pusha
 	xor	ebp, ebp
@@ -42,13 +46,13 @@ pit_loop:
 pit_dll_name:
 	mov	esi, [edx+0Ch]
 	add	esi, ebx
-	cmp	dword ptr [esi], 4E52454Bh
+	cmp	dword ptr [esi], 'NREK'		; 'KERN' in memory
 	jz	pit_kernel32
-	cmp	dword ptr [esi], 6E72656Bh
+	cmp	dword ptr [esi], 'nrek'		; 'kern' in memory
 	jz	pit_kernel32
-	cmp	dword ptr [esi], 52455355h
+	cmp	dword ptr [esi], 'RESU'		; 'USER' in memory
 	jz	pit_user32
-	cmp	dword ptr [esi], 72657375h
+	cmp	dword ptr [esi], 'resu'		; 'user' in memory
 	jnz	pit_next
 pit_user32:
 	mov	esi, [edx]
@@ -222,6 +226,8 @@ cip_iat_loop:
 	add	ecx, 4h
 	add	edx, 4h
 	jmp	cip_loop
+; fix_opcodes -- scan code section for E8 (CALL rel32) sites and apply MD5-hash-matched
+; offset adjustments + opcode XOR-decryption from precomputed table
 fix_opcodes:
 	pusha
 	mov	eax, offset sz_fixing_opcodes
@@ -348,6 +354,8 @@ fo_adj:
 fo_done:
 	popa
 	jmp	fo_next
+; fix_calls_v1 -- scan code sections for 0xFF 0x15 (CALL [mem32]) sites,
+; resolve target via kernel32/user32 IAT bounds in buf_256b4..buf_256f0, patch operand
 fix_calls_v1:
 	pusha
 	mov	eax, offset sz_fixing_calls
@@ -386,7 +394,7 @@ fc1_c:
 	sub	eax, ebx
 	add	ebx, eax
 	add	ecx, eax
-	cmp	word ptr [ecx-2h], 15FFh
+	cmp	word ptr [ecx-2h], 15FFh	; CALL [imm32] = 0xFF 0x15
 	jnz	fc1_b
 	push	edx
 	push	ecx

@@ -1,7 +1,13 @@
+; Patch templates written into target process at breakpoint sites.
+; Many sites are self-modifying: imm32 operands are patched in at runtime.
+
+; EB FE = jmp $-2 (infinite loop trap, anti-disassembly + BP trigger)
 L_0040F3CC LABEL DWORD
 	db	0EBh, 0FEh, 00h
+; 9D C3 = popf; ret
 L_0040F3CF LABEL DWORD
 	db	9Dh, 0C3h
+; push imm32 ; ret (jumps to ExitProcess; imm32 patched at runtime)
 L_0040F3D1 LABEL DWORD
 	db	68h
 patch_exitproc_addr LABEL DWORD

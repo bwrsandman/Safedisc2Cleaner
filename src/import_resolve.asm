@@ -1,3 +1,5 @@
+; xor_decrypt_str -- byte-wise XOR with mutating key (complement of xor_crypt_str_v2)
+; args: [ebp+8]=str, [ebp+0Ch]=length (< 8); key0=0x56, key = (key*0x32 + 0x34) & 0xFF
 xor_decrypt_str:
 	push	ebp
 	mov	ebp, esp
@@ -47,6 +49,9 @@ xds_ret:
 	mov	esp, ebp
 	pop	ebp
 	ret
+; decrypt_imports_v1 -- locate import descriptor section by RVA,
+; scan IMAGE_IMPORT_DESCRIPTOR list for kernel32/user32 by name prefix,
+; patch first IAT entry with corresponding ptr from buf_api_export
 decrypt_imports_v1:
 	pusha
 	mov	eax, offset sz_dec_imports
@@ -54,10 +59,10 @@ decrypt_imports_v1:
 	popa
 	pusha
 	mov	eax, [pSectionHdrs]
-	mov	edx, [pe_dir_size]
+	mov	edx, [pe_dir_size]		; import directory RVA
 di1_find_sec:
-	mov	ebx, [eax+0Ch]
-	mov	ecx, [eax+10h]
+	mov	ebx, [eax+0Ch]			; VirtualAddress
+	mov	ecx, [eax+10h]			; SizeOfRawData
 	add	ecx, ebx
 	cmp	edx, ecx
 	jna	di1_check_hi
@@ -74,15 +79,15 @@ di1_check_lo:
 	add	eax, 28h
 	jmp	di1_find_sec
 di1_sec_found:
-	sub	ebx, [eax+14h]
+	sub	ebx, [eax+14h]			; VirtualAddress - PointerToRawData = RVA->fileofs adj
 	mov	[import_base_adj], ebx
-	sub	[pe_dir_size], ebx
+	sub	[pe_dir_size], ebx		; convert RVA to file offset
 	mov	edx, [eax+0Ch]
 	mov	ebx, [eax+10h]
 	mov	ecx, [eax+14h]
-	mov	[import_sec_off], edx
-	mov	[import_sec_size], ebx
-	mov	[import_sec_va], ecx
+	mov	[import_sec_off], edx		; .VirtualAddress
+	mov	[import_sec_size], ebx		; .SizeOfRawData
+	mov	[import_sec_va], ecx		; .PointerToRawData
 	mov	eax, [buf_proc_mem]
 	rol	eax, byte ptr 8h
 	xor	al, 0ABh
@@ -93,21 +98,22 @@ di1_sec_found:
 	add	edx, ebx
 	sub	ebx, [import_base_adj]
 di1_dll_loop:
+	; walk IMAGE_IMPORT_DESCRIPTOR (0x14 bytes): +0=OriginalFirstThunk, +0Ch=Name, +10h=FirstThunk
 	mov	eax, [edx]
 	or	eax, [edx+0Ch]
 	jnz	di1_dll_name
 	popa
 	ret
 di1_dll_name:
-	mov	esi, [edx+0Ch]
+	mov	esi, [edx+0Ch]			; Name RVA
 	add	esi, ebx
-	cmp	dword ptr [esi], 4E52454Bh
+	cmp	dword ptr [esi], 'NREK'		; 'KERN' in memory
 	jz	di1_patch_iat
-	cmp	dword ptr [esi], 52455355h
+	cmp	dword ptr [esi], 'RESU'		; 'USER' in memory
 	jz	di1_patch_iat
-	cmp	dword ptr [esi], 6E72656Bh
+	cmp	dword ptr [esi], 'nrek'		; 'kern' in memory
 	jz	di1_patch_iat
-	cmp	dword ptr [esi], 72657375h
+	cmp	dword ptr [esi], 'resu'		; 'user' in memory
 	jnz	di1_dll_next
 di1_patch_iat:
 	mov	eax, [ebp+0h]
@@ -481,13 +487,13 @@ da_find_lib:
 	mov	esi, [edi+0Ch]
 	sub	esi, [import_base_adj]
 	add	esi, eax
-	cmp	dword ptr [esi], 4E52454Bh
+	cmp	dword ptr [esi], 'NREK'		; 'KERN' in memory
 	jz	da_resolve_loop
-	cmp	dword ptr [esi], 52455355h
+	cmp	dword ptr [esi], 'RESU'		; 'USER' in memory
 	jz	da_resolve_loop
-	cmp	dword ptr [esi], 6E72656Bh
+	cmp	dword ptr [esi], 'nrek'		; 'kern' in memory
 	jz	da_resolve_loop
-	cmp	dword ptr [esi], 72657375h
+	cmp	dword ptr [esi], 'resu'		; 'user' in memory
 	jz	da_resolve_loop
 da_lib_found:
 	add	edi, 14h

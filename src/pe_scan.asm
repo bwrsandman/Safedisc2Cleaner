@@ -1,3 +1,6 @@
+; read_proc_sections -- copy non-standard PE sections from the suspended target
+; back into our file buffer, then rewrite AddressOfEntryPoint to point at the
+; decrypted SafeDisc loader so the rebuilt exe runs the unwrapped code directly.
 read_proc_sections:
 	pusha
 	mov	eax, offset sz_reading_sections
@@ -12,32 +15,34 @@ read_proc_sections:
 	mov	ebx, [num_sections]
 	dec	ebx
 rps_section_loop:
-	cmp	dword ptr [esi], 6164722Eh
+	; iterate IMAGE_SECTION_HEADER entries; SafeDisc shell data lives in non-standard sections
+	cmp	dword ptr [esi], 'adr.'		; '.rda' in memory -- skip .rdata
 	jz	rps_section_next
-	cmp	dword ptr [esi], 6164692Eh
+	cmp	dword ptr [esi], 'adi.'		; '.ida' in memory -- skip .idata
 	jz	rps_section_next
-	cmp	dword ptr [esi], 7273722Eh
+	cmp	dword ptr [esi], 'rsr.'		; '.rsr' in memory -- skip .rsrc
 	jz	rps_section_next
-	cmp	dword ptr [esi+14h], 0h
+	cmp	dword ptr [esi+14h], 0h		; PointerToRawData
 	jz	rps_section_next
-	mov	eax, [esi+0Ch]
+	mov	eax, [esi+0Ch]			; VirtualAddress
 	add	eax, [image_base]
-	mov	edx, [esi+14h]
+	mov	edx, [esi+14h]			; PointerToRawData
 	add	edx, edi
 	push	dword ptr 0h
-	push	dword ptr [esi+10h]
+	push	dword ptr [esi+10h]		; SizeOfRawData
 	push	edx
 	push	eax
 	push	dword ptr [process_info]
 	call	ReadProcessMemory
 rps_section_next:
-	add	esi, 28h
+	add	esi, 28h				; sizeof(IMAGE_SECTION_HEADER)
 	dec	ebx
 	jnz	rps_section_loop
+	; rewrite OptionalHeader.AddressOfEntryPoint -> decrypted loader RVA
 	mov	eax, [proc_loader_va]
 	sub	eax, [image_base]
 	mov	esi, [pPEHdr]
-	mov	[esi+28h], eax
+	mov	[esi+28h], eax			; OptionalHeader.AddressOfEntryPoint
 	mov	eax, 28h
 	imul	dword ptr [num_sections]
 	sub	eax, 28h
@@ -246,14 +251,16 @@ dkt_xor14:
 	sub	ecx, 10h
 	jns	dkt_xor14
 	ret
+; rva_to_fileofs -- walk section headers to find section containing [api_entry_va] RVA
+; returns: edx = lpFileData + (RVA - section.VirtualAddress) + section.PointerToRawData
 rva_to_fileofs:
 	mov	edx, [api_entry_va]
-	sub	edx, [image_base]
+	sub	edx, [image_base]		; edx = target RVA
 	mov	eax, [pSectionHdrs]
 r2f_loop:
-	mov	ebx, [eax+0Ch]
-	mov	ecx, [eax+10h]
-	add	ecx, ebx
+	mov	ebx, [eax+0Ch]			; VirtualAddress
+	mov	ecx, [eax+10h]			; SizeOfRawData
+	add	ecx, ebx			; section end VA
 	cmp	edx, ecx
 	jna	r2f_check_end
 	add	eax, 28h
@@ -264,20 +271,20 @@ r2f_check_end:
 	add	eax, 28h
 	jmp	r2f_loop
 r2f_check_start:
-	cmp	[eax+34h], edx
+	cmp	[eax+34h], edx			; section custom field bound check
 	jnz	r2f_found
 	add	eax, 28h
 	jmp	r2f_loop
 r2f_found:
-	sub	edx, [eax+0Ch]
-	add	edx, [eax+14h]
-	add	edx, [lpFileData]
+	sub	edx, [eax+0Ch]			; - VirtualAddress
+	add	edx, [eax+14h]			; + PointerToRawData
+	add	edx, [lpFileData]		; + base buffer = file offset
 	ret
 find_api_table_v1:
 	inc	esi
 	cmp	esi, edx
 	jz	err_api_ptrs
-	cmp	dword ptr [esi], 7373622Eh
+	cmp	dword ptr [esi], 'ssb.'		; '.bss' in memory
 	jnz	find_api_table_v1
 	sub	esi, 100h
 	push	ebx
@@ -320,6 +327,8 @@ fat1_done:
 	xor	eax, eax
 	mov	[ebx+ecx*4], eax
 	ret
+; xor_decrypt_chain -- decrypt 0x21-dword struct in place
+; key starts at struct[0]; each step subtracts 0x2C9AD659 and XORs into struct[i] (i=1..0x20)
 xor_decrypt_chain:
 	push	ebp
 	mov	ebp, esp
@@ -327,11 +336,11 @@ xor_decrypt_chain:
 	push	ebx
 	push	esi
 	push	edi
-	mov	dword ptr [ebp-0Ch], 21h
+	mov	dword ptr [ebp-0Ch], 21h	; entry count (33 dwords)
 	mov	eax, [ebp+8h]
-	mov	ecx, [eax]
+	mov	ecx, [eax]			; key = struct[0]
 	mov	[ebp-8h], ecx
-	mov	dword ptr [ebp-4h], 1h
+	mov	dword ptr [ebp-4h], 1h		; i = 1
 	jmp	xdc_loop
 xdc_next:
 	mov	edx, [ebp-4h]
@@ -342,7 +351,7 @@ xdc_loop:
 	cmp	eax, [ebp-0Ch]
 	jnc	xdc_done
 	mov	ecx, [ebp-8h]
-	sub	ecx, 2C9AD659h
+	sub	ecx, 2C9AD659h			; key -= constant per iteration
 	mov	[ebp-8h], ecx
 	mov	edx, [ebp-4h]
 	mov	eax, [ebp+8h]
@@ -369,7 +378,7 @@ find_api_table_v2:
 	inc	esi
 	cmp	esi, edx
 	jz	err_api_ptrs
-	cmp	dword ptr [esi], 7373622Eh
+	cmp	dword ptr [esi], 'ssb.'		; '.bss' in memory
 	jnz	find_api_table_v2
 	sub	esi, 100h
 	push	ebx

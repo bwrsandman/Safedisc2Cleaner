@@ -1,10 +1,16 @@
+; write_load_library -- DLL injection path:
+; 1) write current file buffer to disk
+; 2) rewrite EP to decrypted loader
+; 3) LoadLibraryA triggers patch_lib_frame hook
+; 4) wll_sections_init: copy in-memory sections back, extract API entries via hook
 write_load_library:
+	; CreateFileA(sz_target_path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL)
 	push	dword ptr 0h
-	push	dword ptr 80h
-	push	dword ptr 2h
+	push	dword ptr 80h			; FILE_ATTRIBUTE_NORMAL
+	push	dword ptr 2h			; CREATE_ALWAYS
 	push	dword ptr 0h
 	push	dword ptr 0h
-	push	dword ptr 40000000h
+	push	dword ptr 40000000h		; GENERIC_WRITE
 	push	offset sz_target_path
 	call	CreateFileA
 	push	eax
@@ -18,21 +24,23 @@ write_load_library:
 	mov	eax, [proc_loader_va]
 	sub	eax, [image_base]
 	mov	esi, [pPEHdr]
-	mov	[esi+28h], eax
+	mov	[esi+28h], eax			; OptionalHeader.AddressOfEntryPoint = loader RVA
 	push	offset sz_target_path
 	call	LoadLibraryA
 	mov	[hLibrary], eax
 	test	eax, eax
 	jz	err_loadlib
 	jmp	wll_sections_init
+; patch_lib_frame -- in-DLL JIT hook installed after LoadLibraryA;
+; patches loader code at SafeDisc_base + 0x19CDh to trampoline into fw_getip1/2
 patch_lib_frame:
 	pusha
 	mov	[safedisc_base], eax
 	add	eax, 19CDh
 	push	eax
 	push	offset cur_bp_va
-	push	dword ptr 4h
-	push	dword ptr 1000h
+	push	dword ptr 4h			; PAGE_READWRITE
+	push	dword ptr 1000h			; size
 	push	eax
 	call	VirtualProtect
 	pop	eax
@@ -116,9 +124,9 @@ wll_section_start:
 	db	41h, 00h
 	dec	ebx
 wll_section_loop:
-	cmp	dword ptr [esi], 6164722Eh
+	cmp	dword ptr [esi], 'adr.'		; '.rda' in memory
 	jz	wll_section_next
-	cmp	dword ptr [esi], 6164692Eh
+	cmp	dword ptr [esi], 'adi.'		; '.ida' in memory
 	jz	wll_section_next
 	mov	eax, [esi+0Ch]
 	add	eax, [image_base]
@@ -153,13 +161,13 @@ wll_section_next:
 wll_find_import:
 	mov	esi, [edi+0Ch]
 	add	esi, [image_base]
-	cmp	dword ptr [esi], 4E52454Bh
+	cmp	dword ptr [esi], 'NREK'		; 'KERN' in memory -- kernel32.dll prefix
 	jz	wll_import_found
-	cmp	dword ptr [esi], 52455355h
+	cmp	dword ptr [esi], 'RESU'		; 'USER' in memory -- user32.dll prefix
 	jz	wll_import_found
-	cmp	dword ptr [esi], 6E72656Bh
+	cmp	dword ptr [esi], 'nrek'		; 'kern' in memory -- kernel32.dll prefix (lowercase)
 	jz	wll_import_found
-	cmp	dword ptr [esi], 72657375h
+	cmp	dword ptr [esi], 'resu'		; 'user' in memory -- user32.dll prefix (lowercase)
 	jz	wll_import_found
 	add	edi, 14h
 	jmp	wll_find_import
@@ -319,7 +327,7 @@ wll_done:
 	jmp	rebuild_exe_b
 inject_sd205_dll:
 	mov	byte ptr [buf_ctx_loop_nl], 0Ah
-	mov	dword ptr [buf_api_status], 202E2E2Eh
+	mov	dword ptr [buf_api_status], ' ...'	; '... ' in memory (status suffix)
 	call	spawn_target
 	mov	eax, [ep_byte]
 	sub	eax, 1FDh

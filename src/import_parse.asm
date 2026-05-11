@@ -1,3 +1,5 @@
+; memset_fill -- fast memset: dword bulk + byte tail
+; args: [ebp+8]=dst, [ebp+0Ch]=byte value, [ebp+10h]=length
 memset_fill:
 	push	ebp
 	mov	ebp, esp
@@ -8,19 +10,22 @@ memset_fill:
 	mov	edi, [ebp+8h]
 	mov	edx, ecx
 	mov	bl, al
-	mov	bh, bl
+	mov	bh, bl				; broadcast byte to word
 	mov	eax, ebx
 	shl	eax, byte ptr 10h
-	mov	ax, bx
+	mov	ax, bx				; broadcast word to dword
 	shr	ecx, byte ptr 2h
-	rep	stosd
+	rep	stosd				; bulk store dwords
 	mov	ecx, edx
 	and	ecx, 3h
-	rep	stosb
+	rep	stosb				; tail bytes
 	pop	edi
 	pop	ebx
 	pop	ebp
 	ret
+; xor_crypt_v1 -- XOR + TEA decrypt buffer in 8-byte blocks
+; args: [ebp+8]=buf, [ebp+0Ch]=size_bytes, [ebp+10h]=tea_key_ptr
+; XOR key state = LCG (seed 0x7A0D9153, mul 0xFA7129CB, alternating adds)
 xor_crypt_v1:
 	push	ebp
 	mov	ebp, esp
@@ -91,6 +96,7 @@ xc1_ret:
 	mov	esp, ebp
 	pop	ebp
 	ret
+; xor_crypt_v2 -- same shape as v1; different LCG: seed 0x0A0D91537, mul 0x29CBFA71, sub variant
 xor_crypt_v2:
 	push	ebp
 	mov	ebp, esp
@@ -161,6 +167,7 @@ xc2_ret:
 	mov	esp, ebp
 	pop	ebp
 	ret
+; xor_crypt_v3 -- partial-string fallback when buf < 8 bytes, else like v1
 xor_crypt_v3:
 	push	ebp
 	mov	ebp, esp
@@ -264,6 +271,8 @@ xc3_ret:
 	mov	esp, ebp
 	pop	ebp
 	ret
+; xor_crypt_str_v2 -- byte-wise XOR with mutating key
+; args: [ebp+8]=str, [ebp+0Ch]=length (must be < 8); key0=0x34, key = (key*0x56 + 0x32) & 0xFF
 xor_crypt_str_v2:
 	push	ebp
 	mov	ebp, esp
@@ -313,6 +322,7 @@ xcs2_ret:
 	mov	esp, ebp
 	pop	ebp
 	ret
+; xor_crypt_v4 -- partial-string fallback when buf < 8, else like v2 (variant LCG)
 xor_crypt_v4:
 	push	ebp
 	mov	ebp, esp

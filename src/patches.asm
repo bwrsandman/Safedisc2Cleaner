@@ -642,6 +642,9 @@ rebase_tbl_g:
 	jmp	rebuild_exe_f
 ; Worker thread: loads target file, identifies SD version, dispatches to inject_* or rebuild_*.
 ; ESP is saved so cleanup_and_reset can unwind regardless of nested pusha/popa.
+; UnwrapThreadProc -- worker thread entry. Reads selected file, detects
+; SafeDisc version via BogObj marker + EP byte fingerprint, dispatches to
+; version-specific inject_*/rebuild_*, then cleans up.
 UnwrapThreadProc:
 	pusha
 	mov	[saved_esp], esp		; save entry ESP for cleanup unwind
@@ -774,7 +777,7 @@ scan_bogobj:
 	sub	esi, 100h			; stop 256 bytes before end
 	add	edi, 4h
 scan_bogobj_loop:
-	cmp	dword ptr [edi], 5F476F42h	; 'BoG_' SafeDisc marker
+	cmp	dword ptr [edi], '_GoB'		; 'BoG_' in memory -- SafeDisc marker
 	jz	found_bogobj
 scan_bogobj_next:
 	add	edi, 4h

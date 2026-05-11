@@ -1,4 +1,4 @@
-; SafeDisc2Cleaner v1.2.0 — TASM 5.0 reassembly
+; SafeDisc2Cleaner v1.2.0 -- TASM 5.0 reassembly
 .386
 MODEL FLAT
 
@@ -79,7 +79,7 @@ ASSUME CS:CODE, DS:DATA, ES:DATA, SS:DATA, FS:NOTHING
 INCLUDE patches.asm
 
 WinMain:
-	; junk: ebp XOR/add produces a value never used — original packer anti-disassembly
+	; junk: ebp XOR/add produces a value never used -- original packer anti-disassembly
 	xor	ebp, ebp
 	xor	ebp, 2121A425h
 	; resolve ExitProcess address so it can be patched into the target process later
@@ -91,7 +91,7 @@ WinMain:
 	mov	[patch_exitproc_addr], eax
 	xor	eax, eax
 	add	ebp, 2121A426h
-	; write timing-derived byte: (GetTickCount % n_tick_divisor) + 0x82 → patches key decryption byte
+	; write timing-derived byte: (GetTickCount % n_tick_divisor) + 0x82 -> patches key decryption byte
 	call	GetTickCount
 	xor	edx, edx
 	idiv	dword ptr [n_tick_divisor]
@@ -228,7 +228,7 @@ on_close:
 	popa
 	jmp	do_exit
 
-; set_status_text(eax) — WM_SETTEXT to IDC_STATUS in main dialog
+; set_status_text(eax) -- WM_SETTEXT to IDC_STATUS in main dialog
 set_status_text:
 	push	eax
 	push	dword ptr 0h

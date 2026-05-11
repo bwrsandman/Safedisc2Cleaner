@@ -53,9 +53,9 @@ load_via_library:
 	mov	ebx, [num_sections]
 	dec	ebx
 find_section_loop:
-	cmp	dword ptr [esi], 6164722Eh
+	cmp	dword ptr [esi], 'adr.'		; '.rda' in memory
 	jz	section_loop_next
-	cmp	dword ptr [esi], 6164692Eh
+	cmp	dword ptr [esi], 'adi.'		; '.ida' in memory
 	jz	section_loop_next
 	mov	eax, [esi+0Ch]
 	add	eax, [image_base]
@@ -130,6 +130,9 @@ section_loop_next:
 	call	SetFileTime
 	call	CloseHandle
 	jmp	rebuild_exe_a
+; inject_sd211 -- SafeDisc 2.1.1 EXE injection: spawn target suspended,
+; read entry stub, install INT3 breakpoint, poll thread context until hit,
+; extract decrypted loader VA + keys, then hand off to gather_api_info
 inject_sd211:
 	call	spawn_target
 	mov	eax, [ep_byte]
@@ -232,9 +235,11 @@ sd211_ep2_hit:
 	mov	eax, [safedisc_base]
 	add	eax, 28F48h
 	jmp	read_and_rebuild
+; inject_sd230 -- SafeDisc 2.3.0 EXE injection: 5-phase XOR key derivation
+; (sd230_xor1..5) blends key_table pairs into buf_xor_key2/3 ; 3-stage breakpoint sequence
 inject_sd230:
 	mov	byte ptr [buf_main_dll_nl], 0Ah
-	mov	dword ptr [buf_api_status], 202E2E2Eh
+	mov	dword ptr [buf_api_status], ' ...'	; '... ' in memory (status suffix)
 	call	spawn_target
 	mov	eax, [ep_byte]
 	sub	eax, 4Ah
@@ -399,8 +404,9 @@ sd230_keys_hit:
 	push	ebx
 	push	dword ptr [process_info]
 	call	ReadProcessMemory
+	; Phase 1: seed primary key bank with constant 0x59416F75 (512 dwords)
 	mov	edi, offset buf_xor_key2
-	mov	eax, 59416F75h
+	mov	eax, 59416F75h			; key bank seed constant
 	mov	ecx, 1FFh
 sd230_xor1:
 	xor	[edi+ecx*4], eax
@@ -752,6 +758,8 @@ sd230_api_done:
 	call	WriteProcessMemory
 	mov	dword ptr [L_0041054A], 0h
 	jmp	rebuild_exe_d
+; inject_sd240 -- SafeDisc 2.4.0 EXE injection: 5-const XOR seed
+; (0x9CFE94E0 ^ 0xD78A3FE9 ^ 0xA167D52E ^ 0xAB3E1BFC ^ 0x3D42A236) feeds key derivation
 inject_sd240:
 	mov	byte ptr [buf_main_dll_nl], 0Ah
 	call	spawn_target
@@ -1275,6 +1283,8 @@ sd240_copy_key:
 	cmp	eax, 1h
 	jz	decrypt_api_entries
 	jmp	gather_api_info
+; inject_sd251 -- SafeDisc 2.5.1 EXE injection: calls decrypt_key_table()
+; before walking API chain (vs inline derivation in earlier versions)
 inject_sd251:
 	mov	byte ptr [buf_main_dll_nl], 0Ah
 	call	spawn_target
@@ -1684,6 +1694,8 @@ sd251_copy_key:
 	cmp	eax, 1h
 	jz	decrypt_api_entries
 	jmp	gather_api_info
+; inject_sd260_nocd -- SafeDisc 2.6.0 no-CD variant: optional magic table lookup
+; (magic_const_table) for key derivation; spawns dialog for user-supplied image path
 inject_sd260_nocd:
 	mov	byte ptr [buf_main_dll_nl], 0Ah
 	call	spawn_target

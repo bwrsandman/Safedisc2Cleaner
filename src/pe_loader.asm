@@ -1,17 +1,20 @@
+; tea_decrypt -- TEA-style 64-bit block decrypt
+; arg1 = ptr to {v0, v1} block; arg2 = ptr to 4-dword round key table
+; uses round count from L_0040F56F, delta from L_0040F56B
 tea_decrypt:
 	push	ebp
 	mov	ebp, esp
 	sub	esp, 10h
 	mov	eax, [ebp+8h]
 	mov	ecx, [eax]
-	mov	[ebp-8h], ecx
+	mov	[ebp-8h], ecx			; v0 = block[0]
 	mov	edx, [ebp+8h]
 	mov	eax, [edx+4h]
-	mov	[ebp-0Ch], eax
+	mov	[ebp-0Ch], eax			; v1 = block[1]
 	mov	ecx, [L_0040F56F]
-	mov	[ebp-10h], ecx
+	mov	[ebp-10h], ecx			; round counter
 	mov	edx, [L_0040F56B]
-	shl	edx, byte ptr 5h
+	shl	edx, byte ptr 5h		; sum = delta << 5 (initial schedule)
 	mov	[ebp-4h], edx
 tea_loop:
 	mov	eax, [ebp-10h]
@@ -64,14 +67,16 @@ tea_done:
 	mov	esp, ebp
 	pop	ebp
 	ret
+; check_bit_table -- query per-section import bitmap to validate slot in eax
+; returns: clears CF if bit set (valid relocation target)
 check_bit_table:
 	pusha
 	push	eax
 	mov	ecx, eax
-	shr	ecx, byte ptr 3h
+	shr	ecx, byte ptr 3h		; byte index = bit_idx / 8
 	mov	edi, offset section_map
 	mov	edx, [section_idx]
-	mov	edx, [edi+edx*4]
+	mov	edx, [edi+edx*4]		; section -> import_rva slot
 	mov	eax, offset buf_import_rvas
 	mov	edx, [eax+edx*4]
 	add	edx, [sd_data_rva]
@@ -1520,12 +1525,14 @@ load_and_decrypt:
 	mov	esp, ebp
 	pop	ebp
 	ret	word ptr 8h
+; read_be_dwords -- copy bytes as little-endian dwords (despite name)
+; args: [ebp+8]=dst dword array, [ebp+0Ch]=src bytes, [ebp+10h]=byte count
 read_be_dwords:
 	push	ebp
 	mov	ebp, esp
 	sub	esp, 8h
-	mov	dword ptr [ebp-4h], 0h
-	mov	dword ptr [ebp-8h], 0h
+	mov	dword ptr [ebp-4h], 0h		; dword index
+	mov	dword ptr [ebp-8h], 0h		; byte offset
 	jmp	read_be_loop
 read_be_next:
 	mov	eax, [ebp-4h]
@@ -1541,24 +1548,24 @@ read_be_loop:
 	mov	eax, [ebp+0Ch]
 	add	eax, [ebp-8h]
 	xor	ecx, ecx
-	mov	cl, byte ptr [eax]
+	mov	cl, byte ptr [eax]		; byte 0 -> bits[7:0]
 	mov	edx, [ebp+0Ch]
 	add	edx, [ebp-8h]
 	xor	eax, eax
 	mov	al, byte ptr [edx+1h]
-	shl	eax, byte ptr 8h
+	shl	eax, byte ptr 8h		; byte 1 -> bits[15:8]
 	or	ecx, eax
 	mov	edx, [ebp+0Ch]
 	add	edx, [ebp-8h]
 	xor	eax, eax
 	mov	al, byte ptr [edx+2h]
-	shl	eax, byte ptr 10h
+	shl	eax, byte ptr 10h		; byte 2 -> bits[23:16]
 	or	ecx, eax
 	mov	edx, [ebp+0Ch]
 	add	edx, [ebp-8h]
 	xor	eax, eax
 	mov	al, byte ptr [edx+3h]
-	shl	eax, byte ptr 18h
+	shl	eax, byte ptr 18h		; byte 3 -> bits[31:24]
 	or	ecx, eax
 	mov	edx, [ebp-4h]
 	mov	eax, [ebp+8h]
