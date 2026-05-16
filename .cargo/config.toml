@@ -1,0 +1,14 @@
+[alias]
+xbuild = "xwin build --target i686-pc-windows-msvc --xwin-arch x86"
+
+# XP compatibility: subsystem 5.01 + static CRT + OSVERSION 5.01
+# Without these, binary requires Vista+ (subsystem 6.00 default).
+[target.i686-pc-windows-msvc]
+rustflags = [
+    "-C", "target-feature=+crt-static",
+    "-C", "link-arg=/SUBSYSTEM:WINDOWS,5.01",
+    "-C", "link-arg=/OSVERSION:5.01",
+    # YY-Thunks obj redefines some kernel32 import thunks; allow duplicates.
+    "-C", "link-arg=/FORCE:MULTIPLE",
+    "-C", "link-arg=/IGNORE:4006",
+]

@@ -238,6 +238,10 @@ sd211_ep2_hit:
 ; inject_sd230 -- SafeDisc 2.3.0 EXE injection: 5-phase XOR key derivation
 ; (sd230_xor1..5) blends key_table pairs into buf_xor_key2/3 ; 3-stage breakpoint sequence
 inject_sd230:
+	pusha
+	mov	eax, offset sz_log_inject_sd230_start
+	call	log_msg
+	popa
 	mov	byte ptr [buf_main_dll_nl], 0Ah
 	mov	dword ptr [buf_api_status], ' ...'	; '... ' in memory (status suffix)
 	call	spawn_target
@@ -277,8 +281,24 @@ inject_sd230:
 	push	eax
 	push	dword ptr [process_info]
 	call	WriteProcessMemory
+	pusha
+	mov	eax, offset sz_log_ep_base
+	mov	ebx, [ep_byte]
+	sub	ebx, 4Ah
+	call	log_hex
+	mov	eax, offset sz_log_proc_ep_va
+	mov	ebx, [proc_ep_va]
+	call	log_hex
+	mov	eax, offset sz_log_bp1_addr
+	mov	ebx, [cur_bp_va]
+	call	log_hex
+	popa
 	push	dword ptr [L_004105B4]
 	call	ResumeThread
+	pusha
+	mov	eax, offset sz_log_resumed_bp1_wait
+	call	log_msg
+	popa
 sd230_wait_ep1:
 	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
@@ -292,8 +312,17 @@ sd230_wait_ep1:
 	call	Sleep
 	jmp	sd230_wait_ep1
 sd230_ep1_hit:
+	pusha
+	mov	eax, offset sz_log_bp1_hit
+	call	log_msg
+	popa
 	mov	ebx, [ctx_eax]
 	mov	[safedisc_base], ebx
+	pusha
+	mov	eax, offset sz_log_sd_base
+	mov	ebx, [safedisc_base]
+	call	log_hex
+	popa
 	add	ebx, 4E57h
 	push	dword ptr 0h
 	push	dword ptr 2h
@@ -301,10 +330,20 @@ sd230_ep1_hit:
 	push	ebx
 	push	dword ptr [process_info]
 	call	ReadProcessMemory
+	pusha
+	mov	eax, offset sz_log_probe_4e57
+	xor	ebx, ebx
+	mov	bx, word ptr [buf_2bytes]
+	call	log_hex
+	popa
 	cmp	word ptr [buf_2bytes], 0C483h
 	jz	sd230_write_bp2
 	add	ebx, 50h
 sd230_write_bp2:
+	pusha
+	mov	eax, offset sz_log_bp2_addr
+	call	log_hex
+	popa
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
@@ -318,6 +357,10 @@ sd230_write_bp2:
 	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	mov	[cur_bp_va], ebx
+	pusha
+	mov	eax, offset sz_log_bp2_wait
+	call	log_msg
+	popa
 sd230_wait_ep2:
 	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
@@ -331,9 +374,24 @@ sd230_wait_ep2:
 	call	Sleep
 	jmp	sd230_wait_ep2
 sd230_ep2_hit:
+	pusha
+	mov	eax, offset sz_log_bp2_hit
+	call	log_msg
+	mov	eax, offset sz_log_raw_ctx_eax
+	mov	ebx, [ctx_eax]
+	call	log_hex
+	popa
 	mov	ebx, [ctx_eax]
 	and	bx, 0FFFFFFF0h
 	mov	[safedisc_keys_va], ebx
+	pusha
+	mov	eax, offset sz_log_keys_va
+	mov	ebx, [safedisc_keys_va]
+	call	log_hex
+	mov	eax, offset sz_log_f467_pre
+	mov	ebx, [L_0040F467]
+	call	log_hex
+	popa
 	pusha
 	mov	eax, offset sz_creating_keys
 	call	set_status_text
@@ -341,7 +399,16 @@ sd230_ep2_hit:
 	mov	eax, [safedisc_keys_va]
 	mov	ebx, eax
 	add	[L_0040F467], eax
+	pusha
+	mov	eax, offset sz_log_f467_post
+	mov	ebx, [L_0040F467]
+	call	log_hex
+	popa
 	add	ebx, 0E7E0h
+	pusha
+	mov	eax, offset sz_log_stub_dest
+	call	log_hex
+	popa
 	push	dword ptr 0h
 	push	dword ptr 0Fh
 	push	offset L_0040F466
@@ -356,6 +423,26 @@ sd230_ep2_hit:
 	call	WriteProcessMemory
 	add	ebx, 0Dh
 	mov	[cur_bp_va], ebx
+	pusha
+	mov	eax, offset sz_log_bp3_addr
+	mov	ebx, [cur_bp_va]
+	call	log_hex
+	; Read back stub bytes to verify what's actually in target memory
+	push	dword ptr 0h
+	push	dword ptr 0Fh
+	push	offset log_readback_buf
+	mov	eax, [cur_bp_va]
+	sub	eax, 0Dh				; back to stub base
+	push	eax
+	push	dword ptr [process_info]
+	call	ReadProcessMemory
+	mov	eax, offset sz_log_stub_readback
+	mov	ebx, offset log_readback_buf
+	mov	ecx, 0Fh
+	call	log_bytes
+	mov	eax, offset sz_log_bp3_wait
+	call	log_msg
+	popa
 sd230_wait_keys:
 	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
@@ -369,6 +456,10 @@ sd230_wait_keys:
 	call	Sleep
 	jmp	sd230_wait_keys
 sd230_keys_hit:
+	pusha
+	mov	eax, offset sz_log_bp3_hit
+	call	log_msg
+	popa
 	push	dword ptr 0h
 	push	dword ptr 30h
 	push	offset buf_key_table2

@@ -15,6 +15,30 @@ spawn_target:
 	push	dword ptr 0h		; lpCommandLine
 	push	offset sz_target_path	; lpApplicationName
 	call	CreateProcessA
+	test	eax, eax
+	jnz	spawn_target_ok
+	pusha
+	mov	eax, offset sz_log_spawn_fail
+	call	log_msg
+	call	GetLastError
+	mov	ebx, eax
+	mov	eax, offset sz_log_get_last_error
+	call	log_hex
+	popa
+	jmp	spawn_target_done
+spawn_target_ok:
+	pusha
+	mov	eax, offset sz_log_process_info
+	mov	ebx, [process_info]
+	call	log_hex
+	mov	eax, offset sz_log_h_thread
+	mov	ebx, [L_004105B4]
+	call	log_hex
+	mov	eax, offset sz_log_dw_process_id
+	mov	ebx, dword ptr [process_info+8h]
+	call	log_hex
+	popa
+spawn_target_done:
 	pusha
 	mov	eax, offset sz_status_gathering_info
 	call	set_status_text

@@ -47,6 +47,8 @@ EXTRN SendDlgItemMessageA:PROC
 EXTRN CheckRadioButton:PROC
 EXTRN CheckDlgButton:PROC
 EXTRN GetOpenFileNameA:PROC
+EXTRN GetLastError:PROC
+EXTRN TerminateProcess:PROC
 
 ; Windows message constants
 WM_CLOSE            EQU 10h
@@ -75,10 +77,14 @@ MB_ICONINFORMATION  EQU 40h
 CODE SEGMENT USE32 PARA PUBLIC USE32 "CODE"
 ASSUME CS:CODE, DS:DATA, ES:DATA, SS:DATA, FS:NOTHING
 
+; Diagnostic logger (writes safedisc2cleaner.log)
+INCLUDE log.asm
+
 ; UnwrapThreadProc
 INCLUDE patches.asm
 
 WinMain:
+	call	log_open
 	; junk: ebp XOR/add produces a value never used -- original packer anti-disassembly
 	xor	ebp, ebp
 	xor	ebp, 2121A425h
@@ -248,6 +254,7 @@ INCLUDE data\patches_data.asm
 INCLUDE data\strings.asm
 INCLUDE data\openfilename_data.asm
 INCLUDE data\variables.asm
+INCLUDE data\log_data.asm
 
 DATA ENDS
 

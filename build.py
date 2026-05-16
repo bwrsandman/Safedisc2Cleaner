@@ -39,37 +39,9 @@ def to_win(path):
     r = subprocess.run(['winepath', '-w', path], capture_output=True, text=True)
     return r.stdout.strip()
 
-def get_sections(path):
-    d = open(path, 'rb').read()
-    pe  = struct.unpack_from('<I', d, 0x3c)[0]
-    ns  = struct.unpack_from('<H', d, pe+6)[0]
-    osz = struct.unpack_from('<H', d, pe+20)[0]
-    ep  = struct.unpack_from('<I', d, pe+24+16)[0]
-    so  = pe+24+osz
-    secs = {}
-    for i in range(ns):
-        o = so+i*40
-        nm = d[o:o+8].rstrip(b'\x00').decode('ascii', 'replace')
-        vs,va,rs,ro = struct.unpack_from('<IIII', d, o+8)[:4]
-        secs[nm] = dict(vaddr=va, vsize=vs, rawsize=rs, data=d[ro:ro+rs])
-    return ep, secs
-
 # ── Steps ──────────────────────────────────────────────────────────────────────
-def step_unpack():
-    print('[1/4] Unpacking reference...')
-    out = os.path.join(BUILD, 'unpacked.exe')
-    if os.path.exists(out):
-        print('  (cached)')
-        return out
-    r = subprocess.run(['upx', '-d', os.path.join(ROOT, 'orig', 'Safedisc2Cleaner.exe'),
-                        '-o', out], capture_output=True, text=True)
-    if r.returncode != 0:
-        sys.exit(f'ERROR: upx failed:\n{r.stdout}{r.stderr}')
-    print(f'  {os.path.getsize(out):,} bytes')
-    return out
-
 def step_assemble(tasm_root):
-    print('[2/4] Assembling...')
+    print('[1/3] Assembling...')
     src_dir = os.path.join(ROOT, 'src')
     asm = os.path.join(src_dir, 'winmain.asm')
     obj = os.path.join(BUILD, 'safedisc2cleaner.obj')
@@ -83,7 +55,7 @@ def step_assemble(tasm_root):
     return obj
 
 def step_resources(tasm_root):
-    print('[3/4] Compiling resources...')
+    print('[2/3] Compiling resources...')
     res_dir = os.path.join(ROOT, 'res')
     rc_file = os.path.join(res_dir, 'safedisc2cleaner.rc')
     res_out = os.path.join(BUILD, 'safedisc2cleaner.res')
@@ -101,7 +73,7 @@ def step_resources(tasm_root):
     return res_out
 
 def step_link(tasm_root, obj, res):
-    print('[4/4] Linking...')
+    print('[3/3] Linking...')
     lib = os.path.join(tasm_root, 'LIB', 'IMPORT32.LIB')
     exe = os.path.join(BUILD, 'rebuilt.exe')
     rsp = os.path.join(BUILD, 'link.rsp')
@@ -115,78 +87,20 @@ def step_link(tasm_root, obj, res):
     print(f'  {os.path.getsize(exe):,} bytes → {exe}')
     return exe
 
-def step_verify(unpacked, rebuilt):
-    print('\n=== Verification ===')
-    orig_ep,  O = get_sections(unpacked)
-    built_ep, B = get_sections(rebuilt)
-    fail = False
-
-    ep_ok = orig_ep == built_ep
-    print(f"EP  orig={hex(orig_ep)} built={hex(built_ep)}  {'OK' if ep_ok else 'FAIL'}")
-    if not ep_ok:
-        fail = True
-
-    EXACT  = ('CODE', 'DATA')
-    LAYOUT = ('.idata', '.reloc', '.rsrc')
-
-    for nm in EXACT + LAYOUT:
-        o = O.get(nm); b = B.get(nm)
-        if o is None or b is None:
-            print(f'{nm:10} MISSING  FAIL'); fail = True; continue
-
-        va_ok  = o['vaddr']   == b['vaddr']
-        rs_ok  = o['rawsize'] == b['rawsize']
-        dat_ok = o['data']    == b['data']
-
-        if nm in EXACT:
-            ok = va_ok and rs_ok and dat_ok
-            nd = (sum(x != y for x, y in zip(o['data'], b['data']))
-                  if rs_ok and not dat_ok else 0)
-            data_note = 'IDENTICAL' if dat_ok else f'{nd} byte diffs'
-            print(f'{nm:10} vaddr={"OK" if va_ok else "FAIL"} '
-                  f'rawsize={"OK" if rs_ok else "FAIL"} data={data_note}  '
-                  f'{"OK" if ok else "FAIL"}')
-            if not ok:
-                fail = True
-        else:
-            ok = va_ok and rs_ok
-            note = ''
-            if not dat_ok and rs_ok:
-                nd = sum(x != y for x, y in zip(o['data'], b['data']))
-                note = f' ({nd} byte diffs in data — known BRCC32 limitation)'
-            print(f'{nm:10} vaddr={"OK" if va_ok else "FAIL"} '
-                  f'rawsize={"OK" if rs_ok else "FAIL"}{note}  '
-                  f'{"OK" if ok else "FAIL"}')
-            if not ok:
-                fail = True
-
-    print()
-    print('PASS' if not fail else 'FAIL')
-    return 0 if not fail else 1
-
 # ── Main ───────────────────────────────────────────────────────────────────────
 def main():
     ap = argparse.ArgumentParser(description='Build SafeDisc2Cleaner reassembly')
     ap.add_argument('--tasm', required=True,
                     help='TASM root directory (contains BIN/ and LIB/). '
                          'Download: https://github.com/qb40/tasm/releases/download/1.0.0/tasm.zip')
-    ap.add_argument('--verify-only', action='store_true',
-                    help='Skip build; only verify existing build/rebuilt.exe')
     args = ap.parse_args()
     args.tasm = os.path.abspath(args.tasm)
 
     os.makedirs(BUILD, exist_ok=True)
 
-    unpacked = step_unpack()
-
-    if not args.verify_only:
-        obj = step_assemble(args.tasm)
-        res = step_resources(args.tasm)
-        exe = step_link(args.tasm, obj, res)
-    else:
-        exe = os.path.join(BUILD, 'rebuilt.exe')
-
-    sys.exit(step_verify(unpacked, exe))
+    obj = step_assemble(args.tasm)
+    res = step_resources(args.tasm)
+    step_link(args.tasm, obj, res)
 
 if __name__ == '__main__':
     main()

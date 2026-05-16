@@ -1,0 +1,39 @@
+[package]
+name = "safedisc2cleaner"
+version = "1.2.0"
+edition = "2021"
+
+[[bin]]
+name = "safedisc2cleaner"
+path = "src/main.rs"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "z"
+
+[target.'cfg(windows)'.dependencies]
+parking_lot = { version = "0.12", default-features = false }
+# Pin to 0.52: last version with HANDLE = isize (matches XP-era PE expectations)
+# and import set that doesn't pull in modern-only kernel32 functions.
+windows-sys = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_System_Kernel",
+    "Win32_System_Memory",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_Graphics_Gdi",
+] }

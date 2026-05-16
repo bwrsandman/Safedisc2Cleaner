@@ -326,6 +326,10 @@ wll_done:
 	call	CloseHandle
 	jmp	rebuild_exe_b
 inject_sd205_dll:
+	pusha
+	mov	eax, offset sz_log_inject_sd205_dll_start
+	call	log_msg
+	popa
 	mov	byte ptr [buf_ctx_loop_nl], 0Ah
 	mov	dword ptr [buf_api_status], ' ...'	; '... ' in memory (status suffix)
 	call	spawn_target
@@ -365,6 +369,20 @@ inject_sd205_dll:
 	push	eax
 	push	dword ptr [process_info]
 	call	WriteProcessMemory
+	pusha
+	mov	eax, offset sz_log_ep_base
+	mov	ebx, [ep_byte]
+	sub	ebx, 1FDh
+	call	log_hex
+	mov	eax, offset sz_log_proc_ep_va
+	mov	ebx, [proc_ep_va]
+	call	log_hex
+	mov	eax, offset sz_log_bp1_addr
+	mov	ebx, [cur_bp_va]
+	call	log_hex
+	mov	eax, offset sz_log_resumed_bp1_wait
+	call	log_msg
+	popa
 	push	dword ptr [L_004105B4]
 	call	ResumeThread
 sd205d_wait_ep1:
@@ -380,9 +398,23 @@ sd205d_wait_ep1:
 	call	Sleep
 	jmp	sd205d_wait_ep1
 sd205d_ep1_hit:
+	pusha
+	mov	eax, offset sz_log_bp1_hit
+	call	log_msg
+	popa
 	mov	ebx, [ctx_eax]
 	mov	[safedisc_base], ebx
+	pusha
+	mov	eax, offset sz_log_sd_base
+	mov	ebx, [safedisc_base]
+	call	log_hex
+	popa
+	mov	ebx, [safedisc_base]
 	add	ebx, 19CDh
+	pusha
+	mov	eax, offset sz_log_sd205d_bp2_addr
+	call	log_hex
+	popa
 	push	dword ptr 0h
 	push	dword ptr 2h
 	push	offset L_0040F3CC
@@ -396,6 +428,10 @@ sd205d_ep1_hit:
 	push	dword ptr [process_info]
 	call	WriteProcessMemory
 	mov	[cur_bp_va], ebx
+	pusha
+	mov	eax, offset sz_log_bp2_wait
+	call	log_msg
+	popa
 sd205d_wait_ep2:
 	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
@@ -409,8 +445,17 @@ sd205d_wait_ep2:
 	call	Sleep
 	jmp	sd205d_wait_ep2
 sd205d_ep2_hit:
+	pusha
+	mov	eax, offset sz_log_bp2_hit
+	call	log_msg
+	popa
 	mov	ebx, [ctx_eax]
 	mov	[safedisc_keys_va], ebx
+	pusha
+	mov	eax, offset sz_log_sd205d_keys_raw
+	mov	ebx, [safedisc_keys_va]
+	call	log_hex
+	popa
 	pusha
 	mov	eax, offset sz_creating_keys
 	call	set_status_text
@@ -419,14 +464,34 @@ sd205d_ep2_hit:
 	add	[L_0040F42E], eax
 	add	[L_0040F445], eax
 	add	[L_0040F438], eax
+	pusha
+	mov	eax, offset sz_log_sd205d_f42e_post
+	mov	ebx, [L_0040F42E]
+	call	log_hex
+	mov	eax, offset sz_log_sd205d_f445_post
+	mov	ebx, [L_0040F445]
+	call	log_hex
+	mov	eax, offset sz_log_sd205d_f438_post
+	mov	ebx, [L_0040F438]
+	call	log_hex
+	popa
 	add	ebx, 0F7FEh
 	add	ebx, 15h
 	mov	ecx, [safedisc_base]
 	add	ecx, 4D02h
 	sub	ecx, ebx
 	mov	[L_0040F43D], ecx
+	pusha
+	mov	eax, offset sz_log_sd205d_f43d
+	mov	ebx, [L_0040F43D]
+	call	log_hex
+	popa
 	mov	ebx, eax
 	add	ebx, 0F7FEh
+	pusha
+	mov	eax, offset sz_log_sd205d_stub_dst
+	call	log_hex
+	popa
 	push	dword ptr 0h
 	push	dword ptr 27h
 	push	offset L_0040F42C
@@ -441,6 +506,26 @@ sd205d_ep2_hit:
 	call	WriteProcessMemory
 	add	ebx, 25h
 	mov	[cur_bp_va], ebx
+	pusha
+	mov	eax, offset sz_log_sd205d_bp3_addr
+	mov	ebx, [cur_bp_va]
+	call	log_hex
+	; Read back stub for verification
+	push	dword ptr 0h
+	push	dword ptr 27h
+	push	offset log_readback_buf
+	mov	eax, [cur_bp_va]
+	sub	eax, 25h
+	push	eax
+	push	dword ptr [process_info]
+	call	ReadProcessMemory
+	mov	eax, offset sz_log_stub_readback
+	mov	ebx, offset log_readback_buf
+	mov	ecx, 27h
+	call	log_bytes
+	mov	eax, offset sz_log_bp3_wait
+	call	log_msg
+	popa
 sd205d_wait_ep3:
 	push	offset ctx_struct
 	push	dword ptr [L_004105B4]
@@ -454,6 +539,10 @@ sd205d_wait_ep3:
 	call	Sleep
 	jmp	sd205d_wait_ep3
 sd205d_ep3_hit:
+	pusha
+	mov	eax, offset sz_log_bp3_hit
+	call	log_msg
+	popa
 	mov	ebx, [L_0040F445]
 	push	dword ptr 0h
 	push	dword ptr 100h
@@ -461,6 +550,15 @@ sd205d_ep3_hit:
 	push	ebx
 	push	dword ptr [process_info]
 	call	ReadProcessMemory
+	pusha
+	mov	eax, offset sz_log_sd205d_f445_va
+	mov	ebx, [L_0040F445]
+	call	log_hex
+	mov	eax, offset sz_log_l4105e0_first16
+	mov	ebx, offset L_004105E0
+	mov	ecx, 10h
+	call	log_bytes
+	popa
 	mov	ebx, [safedisc_base]
 	add	ebx, 4C56Ch
 	push	dword ptr 0h
@@ -469,13 +567,30 @@ sd205d_ep3_hit:
 	push	ebx
 	push	dword ptr [process_info]
 	call	ReadProcessMemory
+	pusha
+	mov	eax, offset sz_log_dw_bec_val
+	mov	ebx, [dw_bec]
+	call	log_hex
+	popa
 	push	dword ptr 0h
 	push	dword ptr 10h
 	push	offset L_004105C0
 	push	dword ptr [dw_bec]
 	push	dword ptr [process_info]
 	call	ReadProcessMemory
+	pusha
+	mov	eax, offset sz_log_key_pre
+	mov	ebx, offset L_004105C0
+	mov	ecx, 10h
+	call	log_bytes
+	popa
 	call	decrypt_key_block
+	pusha
+	mov	eax, offset sz_log_key_post
+	mov	ebx, offset L_004105C0
+	mov	ecx, 10h
+	call	log_bytes
+	popa
 	push	dword ptr 0h
 	push	dword ptr 10h
 	push	offset L_004105C0

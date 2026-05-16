@@ -223,11 +223,9 @@ fix_calls_b:
 	cmp	byte ptr [ecx-6h], 0E9h
 	jz	fix_call_b_ok
 	pusha
-	push	dword ptr 0h
-	push	offset sz_app_title
-	push	offset sz_warn_jumptbl
-	push	dword ptr 0h
-	call	MessageBoxA
+	mov	eax, offset sz_log_jumptbl_warn
+	mov	ebx, ecx
+	call	log_hex
 	popa
 	jmp	fix_call_b_next
 fix_call_b_ok:
@@ -270,6 +268,34 @@ rebase_tbl_c:
 	sub	[dw_import_misc], ebx
 	call	decrypt_imports_v2
 	call	demangle_imports
+	pusha
+	mov	eax, offset sz_log_after_demangle
+	call	log_msg
+	mov	eax, offset sz_log_import_base_adj
+	mov	ebx, [import_base_adj]
+	call	log_hex
+	mov	eax, offset sz_log_dw_import_misc
+	mov	ebx, [dw_import_misc]
+	call	log_hex
+	mov	eax, offset sz_log_sd_data_rva_lbl
+	mov	ebx, [sd_data_rva]
+	call	log_hex
+	mov	eax, offset sz_log_bpm_dw0
+	mov	ebx, [buf_proc_mem]
+	call	log_hex
+	mov	eax, offset sz_log_import_lo_rvas
+	mov	ebx, offset import_lo_rvas
+	mov	ecx, 40h
+	call	log_bytes
+	mov	eax, offset sz_log_import_hi_rvas
+	mov	ebx, offset import_hi_rvas
+	mov	ecx, 40h
+	call	log_bytes
+	mov	eax, offset sz_log_section_map
+	mov	ebx, offset section_map
+	mov	ecx, 40h
+	call	log_bytes
+	popa
 	call	fix_calls_v3
 	pusha
 	mov	eax, offset sz_fixing_jumptbl
@@ -303,11 +329,9 @@ fix_calls_c:
 	cmp	byte ptr [ecx-6h], 0E9h
 	jz	fix_call_c_ok
 	pusha
-	push	dword ptr 0h
-	push	offset sz_app_title
-	push	offset sz_warn_jumptbl
-	push	dword ptr 0h
-	call	MessageBoxA
+	mov	eax, offset sz_log_jumptbl_warn
+	mov	ebx, ecx
+	call	log_hex
 	popa
 	jmp	fix_call_c_next
 fix_call_c_ok:
@@ -384,11 +408,9 @@ fix_calls_d:
 	cmp	byte ptr [ecx-5h], 0E9h
 	jz	fix_indirect_d
 	pusha
-	push	dword ptr 0h
-	push	offset sz_app_title
-	push	offset sz_warn_jumptbl
-	push	dword ptr 0h
-	call	MessageBoxA
+	mov	eax, offset sz_log_jumptbl_warn
+	mov	ebx, ecx
+	call	log_hex
 	popa
 	jmp	fix_call_d_next
 fix_call_d_ok:
@@ -493,11 +515,9 @@ fix_calls_e:
 	cmp	byte ptr [ecx-5h], 0E9h
 	jz	fix_indirect_e
 	pusha
-	push	dword ptr 0h
-	push	offset sz_app_title
-	push	offset sz_warn_jumptbl
-	push	dword ptr 0h
-	call	MessageBoxA
+	mov	eax, offset sz_log_jumptbl_warn
+	mov	ebx, ecx
+	call	log_hex
 	popa
 	jmp	fix_call_e_next
 fix_call_e_ok:
@@ -566,11 +586,9 @@ fix_calls_f:
 	cmp	byte ptr [ecx-5h], 0E9h
 	jz	fix_indirect_f
 	pusha
-	push	dword ptr 0h
-	push	offset sz_app_title
-	push	offset sz_warn_jumptbl
-	push	dword ptr 0h
-	call	MessageBoxA
+	mov	eax, offset sz_log_jumptbl_warn
+	mov	ebx, ecx
+	call	log_hex
 	popa
 	jmp	fix_call_f_next
 fix_call_f_ok:
@@ -646,6 +664,10 @@ rebase_tbl_g:
 ; SafeDisc version via BogObj marker + EP byte fingerprint, dispatches to
 ; version-specific inject_*/rebuild_*, then cleans up.
 UnwrapThreadProc:
+	pusha
+	mov	eax, offset sz_log_unwrap_clicked
+	call	log_msg
+	popa
 	pusha
 	mov	[saved_esp], esp		; save entry ESP for cleanup unwind
 	xor	ebp, ebp
@@ -770,6 +792,24 @@ scan_bogobj:
 	pusha
 	mov	eax, offset sz_scanning_ver
 	call	set_status_text
+	mov	eax, offset fmt_log_target_path
+	mov	ebx, offset sz_target_path
+	call	log_str
+	mov	eax, offset sz_log_file_size
+	mov	ebx, [file_size]
+	call	log_hex
+	mov	eax, offset sz_log_image_base
+	mov	ebx, [image_base]
+	call	log_hex
+	mov	eax, offset sz_log_ep_byte
+	mov	ebx, [ep_byte]
+	call	log_hex
+	mov	eax, offset sz_log_num_sections
+	mov	ebx, [num_sections]
+	call	log_hex
+	mov	eax, offset sz_log_is_dll
+	mov	ebx, [L_0041054E]
+	call	log_hex
 	popa
 	mov	edi, [lpFileData]
 	mov	esi, edi
@@ -795,6 +835,17 @@ found_bogobj:
 	mov	[sd_ver_minor], eax		; minor version (2/5/10/11/30/40/51/60 decimal)
 	mov	eax, [edi+28h]
 	mov	[sd_ver_build], eax		; patch level (used for sub-version dispatch)
+	pusha
+	mov	eax, offset sz_log_sd_ver_major
+	mov	ebx, [sd_ver_major]
+	call	log_hex
+	mov	eax, offset sz_log_sd_ver_minor
+	mov	ebx, [sd_ver_minor]
+	call	log_hex
+	mov	eax, offset sz_log_sd_ver_build
+	mov	ebx, [sd_ver_build]
+	call	log_hex
+	popa
 	push	dword ptr [sd_ver_build]
 	push	dword ptr [sd_ver_minor]
 	push	dword ptr [sd_ver_major]
@@ -964,6 +1015,11 @@ ver_sd205_other:
 	jz	inject_sd202_dll
 	jmp	inject_sd205_exe
 ver_sd210:
+	pusha
+	mov	eax, offset fmt_log_dispatch
+	mov	ebx, offset sz_disp_sd205dll
+	call	log_str
+	popa
 	mov	eax, [sd_ver_build]
 	cmp	eax, 1Eh
 	jnz	ver_sd210_other
@@ -1091,6 +1147,11 @@ ver_sd211_dll:
 	mov	dword ptr [buf_disc_cast], 'csid'	; 'disc' in memory -- restore
 	jmp	inject_sd211_dll_v2
 ver_sd230:
+	pusha
+	mov	eax, offset fmt_log_dispatch
+	mov	ebx, offset sz_disp_sd230
+	call	log_str
+	popa
 	mov	eax, [sd_ver_build]
 	cmp	eax, 1Eh
 	jz	ver_sd230_4a
@@ -1314,6 +1375,19 @@ ver_sd260_other:
 ; Zero the SafeDisc data section, write alignment padding, then copy stub shellcode into that slot.
 remove_obso_data:
 	pusha
+	mov	eax, offset sz_log_rod_enter
+	call	log_msg
+	mov	eax, offset sz_log_rod_sd_data_rva
+	mov	ebx, [sd_data_rva]
+	call	log_hex
+	mov	eax, offset sz_log_rod_file_size_pre
+	mov	ebx, [file_size]
+	call	log_hex
+	mov	eax, offset sz_log_rod_num_sections
+	mov	ebx, [num_sections]
+	call	log_hex
+	popa
+	pusha
 	mov	eax, offset sz_removing_data
 	call	set_status_text
 	popa
@@ -1359,8 +1433,32 @@ pad_last_section:
 ; Compute output file size and patch the PE entry point field.
 set_output_size:
 	mov	[last_section_off], eax
+	pusha
+	mov	eax, offset sz_log_sos_enter
+	call	log_msg
+	mov	eax, offset sz_log_sos_last_off
+	mov	ebx, [last_section_off]
+	call	log_hex
+	popa
 	mov	ebx, [eax+esi+104h]		; last section VirtualAddress
 	mov	ecx, [eax+esi+100h]		; last section VirtualSize (may be 0)
+	pusha
+	mov	eax, offset sz_log_sos_va
+	mov	ebx, [last_section_off]
+	add	ebx, esi
+	mov	ebx, [ebx+104h]
+	call	log_hex
+	mov	eax, offset sz_log_sos_vsz
+	mov	ebx, [last_section_off]
+	add	ebx, esi
+	mov	ebx, [ebx+100h]
+	call	log_hex
+	mov	eax, offset sz_log_sos_rsz
+	mov	ebx, [last_section_off]
+	add	ebx, esi
+	mov	ebx, [ebx+108h]
+	call	log_hex
+	popa
 	test	ecx, ecx
 	jnz	set_ep_field
 	mov	ecx, [eax+esi+108h]		; fallback: use SizeOfRawData
@@ -1368,6 +1466,11 @@ set_ep_field:
 	add	ebx, ecx
 	mov	[esi+50h], ebx			; patch AddressOfEntryPoint in optional header
 	mov	eax, [ui_ver_a]
+	pusha
+	mov	eax, offset sz_log_sos_ui_ver_a
+	mov	ebx, [ui_ver_a]
+	call	log_hex
+	popa
 	cmp	eax, 1h
 	jz	create_output_exe		; SD version A radio -> keep full file
 	; truncate output at end of last SD section (strip trailing SD data)
@@ -1376,6 +1479,16 @@ set_ep_field:
 	mov	ebx, [eax+esi+10Ch]
 	add	ebx, [eax+esi+108h]
 	mov	[file_size], ebx
+	pusha
+	mov	eax, offset sz_log_sos_ptr_raw
+	mov	ebx, [last_section_off]
+	add	ebx, esi
+	mov	ebx, [ebx+10Ch]
+	call	log_hex
+	mov	eax, offset sz_log_sos_new_file_size
+	mov	ebx, [file_size]
+	call	log_hex
+	popa
 create_output_exe:
 	mov	eax, [L_0041054E]
 	cmp	eax, 1h
@@ -1400,6 +1513,17 @@ create_output_dll:
 	call	CreateFileA
 write_and_close:
 	mov	[hFileOut], eax
+	pusha
+	mov	eax, offset sz_log_sos_hfile
+	mov	ebx, [hFileOut]
+	call	log_hex
+	mov	eax, offset sz_log_sos_lpfd
+	mov	ebx, [lpFileData]
+	call	log_hex
+	mov	eax, offset sz_log_sos_fsize_final
+	mov	ebx, [file_size]
+	call	log_hex
+	popa
 	push	eax
 	push	dword ptr 0h
 	push	offset bytes_read
@@ -1407,6 +1531,20 @@ write_and_close:
 	push	dword ptr [lpFileData]
 	push	eax
 	call	WriteFile
+	mov	ecx, eax			; save WriteFile rc before pusha clobbers eax
+	call	GetLastError
+	mov	edx, eax			; save GetLastError value
+	pusha
+	mov	eax, offset sz_log_sos_wf_rc
+	mov	ebx, ecx
+	call	log_hex
+	mov	eax, offset sz_log_sos_bytes_written
+	mov	ebx, [bytes_read]
+	call	log_hex
+	mov	eax, offset sz_log_sos_wf_lasterr
+	mov	ebx, edx
+	call	log_hex
+	popa
 	push	offset ft_write
 	push	offset ft_access
 	push	offset ft_creation

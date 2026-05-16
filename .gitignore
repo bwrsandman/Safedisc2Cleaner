@@ -8,3 +8,6 @@ memory.md
 *.img
 *.zip
 !orig/*.exe
+target/
+backtrace.txt
+Black & White

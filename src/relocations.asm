@@ -627,6 +627,28 @@ fix_calls_v3:
 	mov	eax, offset sz_fixing_calls
 	call	set_status_text
 	popa
+	; Reset diagnostic counters
+	mov	dword ptr [fc3_seen_count], 0
+	mov	dword ptr [fc3_accepted_count], 0
+	; Log shellcode buffer info
+	pusha
+	mov	eax, offset sz_log_fc3_exec_buf
+	mov	ebx, offset buf_key_data
+	call	log_hex
+	mov	eax, offset sz_log_fc3_bkd16
+	mov	ebx, offset buf_key_data
+	mov	ecx, 10h
+	call	log_bytes
+	mov	eax, offset sz_log_fc3_shellcode0
+	mov	ebx, offset buf_key_data
+	mov	ecx, 20h
+	call	log_bytes
+	mov	eax, offset sz_log_fc3_shellcode115
+	mov	ebx, offset buf_key_data
+	add	ebx, 115h
+	mov	ecx, 20h
+	call	log_bytes
+	popa
 	pusha
 	xor	eax, eax
 	mov	edi, offset section_map
@@ -673,6 +695,15 @@ fc3_d:
 	add	esi, 28h
 	dec	ecx
 	jnz	fc3_c
+	; Log final counts before ret
+	pusha
+	mov	eax, offset sz_log_fc3_seen
+	mov	ebx, [fc3_seen_count]
+	call	log_hex
+	mov	eax, offset sz_log_fc3_accepted
+	mov	ebx, [fc3_accepted_count]
+	call	log_hex
+	popa
 	ret
 fc3_e:
 	sub	eax, ebx
@@ -680,6 +711,9 @@ fc3_e:
 	add	ecx, eax
 	cmp	word ptr [ecx-2h], 15FFh
 	jnz	fc3_d
+	pushfd
+	inc	dword ptr [fc3_seen_count]
+	popfd
 	push	edx
 	push	ecx
 	mov	eax, ebx
@@ -704,6 +738,9 @@ fc3_e:
 	pop	edx
 	cmp	eax, 2h
 	jnc	fc3_d
+	pushfd
+	inc	dword ptr [fc3_accepted_count]
+	popfd
 	mov	edi, 40h
 	mov	eax, [ecx]
 	sub	eax, [image_base]
