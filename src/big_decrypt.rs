@@ -62,7 +62,7 @@ pub fn inject_sd211(state: &Arc<Mutex<State>>) {
             let mut st = state.lock();
             let sd_base = st.ctx_eax;
             st.safedisc_base = sd_base;
-            set_status_text(b"Waiting for user intervention to finish...\0".as_ptr());
+            set_status_text(c"Waiting for user intervention to finish...");
             // Restore byte at ep+0x91 (single byte 0 -> EB FE was 2 bytes, restore 1)
             write_proc_st(
                 &st,
@@ -94,10 +94,6 @@ pub fn inject_sd211(state: &Arc<Mutex<State>>) {
 pub fn inject_sd230(state: &Arc<Mutex<State>>) {
     unsafe {
         crate::log::msg("inject_sd230: start");
-        {
-            let mut st = state.lock();
-            st.patches[0] = 0x0A; // buf_main_dll_nl = 0x0A
-        }
         if !spawn_target(state) { crate::inject::cleanup_and_reset(state); return; }
 
         let (ep_base, proc_ep, bp1) = setup_ep_stub(state, 0x4A, 0xBA, 0xE0B);
@@ -149,7 +145,7 @@ pub fn inject_sd230(state: &Arc<Mutex<State>>) {
             st.safedisc_keys_va = kva;
             crate::log::hex("raw ctx_eax", raw_eax);
             crate::log::hex("safedisc_keys_va (& ~0xF)", kva);
-            set_status_text(b"Creating keys...\0".as_ptr());
+            set_status_text(c"Creating keys...");
             let f467_pre = st.patches_read_u32(L_0040F467_OFF);
             let addr = kva.wrapping_add(f467_pre);
             crate::log::hex("L_0040F467 pre-add", f467_pre);
@@ -224,8 +220,7 @@ pub fn inject_sd230(state: &Arc<Mutex<State>>) {
             // 5-pass key derivation (sd230_xor1..sd230_xor5)
             sd230_derive_keys(&mut st);
 
-            // Fill buf_api_decrypt sentinel
-            st.buf_api_decrypt[..0x100].fill(0);
+            // Fill buf_api_decrypt sentinel (asm: rep stosd 0xA5A5A5A5, ecx=0x40)
             for i in 0..0x40usize {
                 st.buf_api_decrypt[i * 4..i * 4 + 4].copy_from_slice(&0xA5A5A5A5u32.to_le_bytes());
             }
@@ -242,9 +237,110 @@ pub fn inject_sd230(state: &Arc<Mutex<State>>) {
             let base = sd_base;
             crate::pe_scan::win::walk_api_chain_v1(state, base);
         }
-        // ... (read section data, import tables, rebuild)
+        // Post-walk: re-read api_struct from result EAX, write api_decrypt back to
+        // target [api_chain_ptr], then propagate xor_key2/3/4 via sd+0x63200 chain.
+        post_walk_writeback_v1(state, sd_base, 0x63200, 0x2BE86);
         post_chain_sd230(state, sd_base, keys_va, proc_ep);
     }
+}
+
+/// Re-read api_struct from last walk result EAX, write 0x100 bytes of
+/// buf_api_decrypt to target at [api_chain_ptr], then chase the
+/// sd+`chain_root_off` pointer-of-pointer to dump xor_key2/3/4 back to the
+/// target process buffers.  Mirrors asm sd230_keys_hit tail.
+unsafe fn post_walk_writeback_v1(
+    state: &Arc<Mutex<State>>,
+    sd_base: u32,
+    chain_root_off: u32,
+    f453_dest_off: u32,
+) {
+    let result_eax = crate::pe_scan::win::last_walk_result(state);
+    {
+        let mut st = state.lock();
+        read_proc_h(st.process_info, result_eax, st.api_struct.as_mut_ptr(), 0x50);
+    }
+    let api_chain_ptr = {
+        let st = state.lock();
+        u32::from_le_bytes(st.api_struct[0x44..0x48].try_into().unwrap())
+    };
+    {
+        let st = state.lock();
+        let buf = st.buf_api_decrypt[..0x100].to_vec();
+        write_proc(&st, api_chain_ptr, buf.as_ptr(), 0x100);
+    }
+
+    // sd230: write xor_key2/3/4 via [buf_d5dc/d5ec/d5fc] (offsets 0xC, 0x1C, 0x2C).
+    writeback_xor_keys_via_chain(state, sd_base, chain_root_off, 0x0C, 0x1C, 0x2C);
+
+    // Patch L_0040F455 += sd_base, then WPM 0x13 bytes L_0040F453 → sd+f453_dest_off.
+    {
+        let mut st = state.lock();
+        let p = st.patches_read_u32(L_0040F455_OFF).wrapping_add(sd_base);
+        st.patches_write_u32(L_0040F455_OFF, p);
+        write_proc(&st, sd_base.wrapping_add(f453_dest_off),
+                   st.patches[L_0040F453_OFF..].as_ptr(), 0x13);
+    }
+}
+
+/// Re-read api_struct from last walk_v2 result EAX (0x50 bytes), then WPM
+/// `api_s_field5 << 2` bytes of buf_api_decrypt to [api_chain_ptr].
+/// Mirrors the per-walk tail in sd240 / sd251 asm.
+unsafe fn writeback_api_decrypt_v2(state: &Arc<Mutex<State>>) {
+    let result_eax = crate::pe_scan::win::last_walk_result(state);
+    {
+        let mut st = state.lock();
+        read_proc_h(st.process_info, result_eax, st.api_struct.as_mut_ptr(), 0x50);
+    }
+    let (chain_ptr, sz) = {
+        let st = state.lock();
+        let cp = u32::from_le_bytes(st.api_struct[0x44..0x48].try_into().unwrap());
+        let f5 = u32::from_le_bytes(st.api_struct[0x20..0x24].try_into().unwrap()) as usize;
+        (cp, f5 << 2)
+    };
+    if sz == 0 || chain_ptr == 0 { return; }
+    let st = state.lock();
+    let n = sz.min(st.buf_api_decrypt.len());
+    let buf = st.buf_api_decrypt[..n].to_vec();
+    write_proc(&st, chain_ptr, buf.as_ptr(), n);
+}
+
+/// Chase *(sd+chain_root_off) → p0 (4 bytes); RPM 0x10 from p0 → layout[0..0x10];
+/// pivot = layout[0xC..0x10]; RPM 0x30 from pivot+0x20 → layout[0..0x30].
+/// Then WPM 0x400 bytes of buf_xor_key2/3/4 to [layout[off_key2..]],
+/// [layout[off_key3..]], [layout[off_key4..]].
+/// sd230 uses 0xC/0x1C/0x2C; sd240/sd251 use 0x4/0x14/0x24.
+unsafe fn writeback_xor_keys_via_chain(
+    state: &Arc<Mutex<State>>,
+    sd_base: u32,
+    chain_root_off: u32,
+    off_key2: usize,
+    off_key3: usize,
+    off_key4: usize,
+) {
+    let mut layout = [0u8; 0x30];
+    let p2;
+    let p3;
+    let p4;
+    {
+        let st = state.lock();
+        let mut p0 = 0u32;
+        read_proc_h(st.process_info, sd_base.wrapping_add(chain_root_off),
+                    &mut p0 as *mut u32 as *mut u8, 4);
+        read_proc_h(st.process_info, p0, layout.as_mut_ptr(), 0x10);
+        let pivot = u32::from_le_bytes(layout[0x0C..0x10].try_into().unwrap());
+        read_proc_h(st.process_info, pivot.wrapping_add(0x20),
+                    layout.as_mut_ptr(), 0x30);
+        p2 = u32::from_le_bytes(layout[off_key2..off_key2 + 4].try_into().unwrap());
+        p3 = u32::from_le_bytes(layout[off_key3..off_key3 + 4].try_into().unwrap());
+        p4 = u32::from_le_bytes(layout[off_key4..off_key4 + 4].try_into().unwrap());
+    }
+    let st = state.lock();
+    let bytes2: Vec<u8> = st.buf_xor_key2.iter().flat_map(|w| w.to_le_bytes()).collect();
+    write_proc(&st, p2, bytes2.as_ptr(), 0x400);
+    let bytes3: Vec<u8> = st.buf_xor_key3.iter().flat_map(|w| w.to_le_bytes()).collect();
+    write_proc(&st, p3, bytes3.as_ptr(), 0x400);
+    let bytes4: Vec<u8> = st.buf_xor_key4.iter().flat_map(|w| w.to_le_bytes()).collect();
+    write_proc(&st, p4, bytes4.as_ptr(), 0x400);
 }
 
 unsafe fn sd230_derive_keys(st: &mut State) {
@@ -270,7 +366,7 @@ unsafe fn post_chain_sd230(state: &Arc<Mutex<State>>, sd_base: u32, _keys_va: u3
         proc_ep,
         &st.patches[L_0040F406_OFF..L_0040F406_OFF + 2],
     );
-    set_status_text(b"Decrypting code & data...\0".as_ptr());
+    set_status_text(c"Decrypting code & data...");
     drop(st);
 
     if !wait_for_eip_400ms(state, proc_ep) {
@@ -278,33 +374,57 @@ unsafe fn post_chain_sd230(state: &Arc<Mutex<State>>, sd_base: u32, _keys_va: u3
     }
 
     crate::pe_scan::win::read_proc_sections(state);
-    set_status_text(b"Gathering information to rebuild...\0".as_ptr());
+    set_status_text(c"Gathering information to rebuild...");
 
-    let (buf_proc_mem_va, buf_key_data_va, api_node_va, needs_decrypt) = {
+    {
         let mut st = state.lock();
         let pm = sd_base.wrapping_add(0x64FF0);
         read_proc_h(st.process_info, pm, st.buf_proc_mem.as_mut_ptr(), 0x10);
         let kd = sd_base.wrapping_add(0x4397E);
         read_proc_h(st.process_info, kd, st.buf_key_data.as_mut_ptr(), 0x22A);
-        // Read from buf_xor_key2 + api chain + import tables
-        let sd = state.lock().safedisc_base;
-        let anv_va = sd.wrapping_add(0x56D18);
-        read_proc_h(st.process_info, anv_va, &mut st.api_node_va as *mut u32 as *mut u8, 4);
-        let ndec = st.api_node_va != 0;
-        (pm, kd, st.api_node_va, ndec)
+    }
+
+    // RPM 0x60000 bytes from sd+0x1000 → scratch, run find_api_table_v2, copy
+    // first 0x40 bytes to buf_api_export.
+    {
+        let h_process = state.lock().process_info;
+        let mut scratch = vec![0u8; 0x60000];
+        read_proc_h(h_process, sd_base.wrapping_add(0x1000),
+                    scratch.as_mut_ptr(), 0x60000);
+        crate::pe_scan::find_api_table_v2_pure(&mut scratch);
+        let mut st = state.lock();
+        let copy_len = 0x40usize.min(st.buf_api_export.len());
+        st.buf_api_export[..copy_len].copy_from_slice(&scratch[..copy_len]);
+    }
+
+    // Import tables + decrypt-flag.
+    let needs_decrypt = {
+        let mut st = state.lock();
+        read_proc_h(st.process_info, sd_base.wrapping_add(0x58458),
+                    st.buf_import_tbl.as_mut_ptr() as *mut u8, 0x400);
+        let mut imp_rva_ptr = 0u32;
+        read_proc_h(st.process_info, sd_base.wrapping_add(0x63194),
+                    &mut imp_rva_ptr as *mut u32 as *mut u8, 4);
+        st.cur_bp_va = imp_rva_ptr;
+        read_proc_h(st.process_info, imp_rva_ptr,
+                    st.buf_import_rvas.as_mut_ptr() as *mut u8, 0x400);
+        read_proc_h(st.process_info, sd_base.wrapping_add(0x63190),
+                    &mut st.dw_import_misc as *mut u32 as *mut u8, 4);
+        read_proc_h(st.process_info, sd_base.wrapping_add(0x56D18),
+                    &mut st.api_node_va as *mut u32 as *mut u8, 4);
+        st.api_node_va != 0
     };
 
     if !needs_decrypt {
         crate::inject::rebuild_exe_d(state);
     } else {
-        // Decrypt API
         api_decrypt_loop_sd230(state, proc_ep);
         crate::inject::rebuild_exe_d(state);
     }
 }
 
 unsafe fn api_decrypt_loop_sd230(state: &Arc<Mutex<State>>, proc_ep: u32) {
-    set_status_text(b"Decrypting API stuff\0".as_ptr());
+    set_status_text(c"Decrypting API stuff");
     loop {
         let api_va = {
             let st = state.lock();
@@ -341,21 +461,22 @@ unsafe fn api_decrypt_loop_sd230(state: &Arc<Mutex<State>>, proc_ep: u32) {
         if !wait_for_eip_1ms(state, proc_ep) {
             break;
         }
-        // Read decrypted API from process memory
+        // Read decrypted API from process memory into the file buffer.
         {
-            let st = state.lock();
-            let edx = crate::pe::rva_to_fileofs(
+            let mut st = state.lock();
+            let sec_off = st.section_hdrs_off as usize;
+            let section_hdrs: Vec<u8> = st.lp_file_data[sec_off..sec_off + 0x500].to_vec();
+            let file_off = crate::pe::rva_to_fileofs(
                 st.api_entry_va,
                 st.image_base,
-                std::slice::from_raw_parts(st.p_section_hdrs, 0x500),
-                st.lp_file_data as u32,
-            );
-            read_proc_h(
-                st.process_info,
-                st.api_entry_va,
-                edx as *mut u8,
-                st.api_entry_size as usize,
-            );
+                &section_hdrs,
+                0,
+            ) as usize;
+            let h = st.process_info;
+            let va = st.api_entry_va;
+            let len = st.api_entry_size as usize;
+            let dst = st.lp_file_data[file_off..file_off + len].as_mut_ptr();
+            read_proc_h(h, va, dst, len);
         }
         let next = state.lock().next_api_va;
         if next == 0 {
@@ -403,7 +524,7 @@ pub fn inject_sd240(state: &Arc<Mutex<State>>) {
             let mut st = state.lock();
             let kva = st.ctx_eax & 0xFFFF_FFF0;
             st.safedisc_keys_va = kva;
-            set_status_text(b"Creating keys...\0".as_ptr());
+            set_status_text(c"Creating keys...");
             let base = st.safedisc_base;
             let off = st.patches_read_u32(L_0040F477_OFF);
             let patched = base.wrapping_add(off);
@@ -472,16 +593,14 @@ pub fn inject_sd240(state: &Arc<Mutex<State>>) {
             xor_buf_quad(&mut st.buf_xor_key2, &b39c[4..8], 0x7F0);
             xor_buf_quad(&mut st.buf_xor_key2, &b39c[8..12], 0x7F0);
 
-            // Walk API chain v2 twice
-            for x in &mut st.buf_api_decrypt[..0x200] {
-                *x = 0;
-            }
+            // Walk API chain v2 twice (asm: rep stosd 0xA5A5A5A5, ecx=0x80)
             for i in 0..0x80usize {
                 st.buf_api_decrypt[i * 4..i * 4 + 4].copy_from_slice(&0xA5A5A5A5u32.to_le_bytes());
             }
             st.api_node_va = 0x2F3F8;
             drop(st);
-            crate::pe_scan::win::walk_api_chain_v2(state,keys_va);
+            crate::pe_scan::win::walk_api_chain_v2(state, keys_va);
+            writeback_api_decrypt_v2(state);
 
             let mut st = state.lock();
             for i in 0..0x80usize {
@@ -489,10 +608,24 @@ pub fn inject_sd240(state: &Arc<Mutex<State>>) {
             }
             st.api_node_va = 0x5B400;
             drop(st);
-            crate::pe_scan::win::walk_api_chain_v2(state,sd_base);
+            crate::pe_scan::win::walk_api_chain_v2(state, sd_base);
+            writeback_api_decrypt_v2(state);
+
+            // sd+0x65280 chain: write xor_key2/3/4 via [buf_d5d4/d5e4/d5f4]
+            writeback_xor_keys_via_chain(state, sd_base, 0x65280, 0x04, 0x14, 0x24);
+
+            // WPM L_0040F3F4 (4 bytes) → keys+0x3700 and sd_base+0x7ED0
+            {
+                let st = state.lock();
+                write_proc(&st, keys_va.wrapping_add(0x3700),
+                           st.patches[L_0040F3F4_OFF..].as_ptr(), 4);
+                write_proc(&st, sd_base.wrapping_add(0x7ED0),
+                           st.patches[L_0040F3F4_OFF..].as_ptr(), 4);
+            }
         }
 
         // Wait for decryption phase then read and rebuild
+        set_status_text(c"Decrypting code & data...");
         {
             let st = state.lock();
             let ebx = sd_base.wrapping_add(0x1FC5);
@@ -517,7 +650,7 @@ pub fn inject_sd240(state: &Arc<Mutex<State>>) {
         }
 
         crate::pe_scan::win::read_proc_sections(state);
-        set_status_text(b"Gathering information to rebuild...\0".as_ptr());
+        set_status_text(c"Gathering information to rebuild...");
 
         {
             let mut st = state.lock();
@@ -617,7 +750,7 @@ pub fn inject_sd251(state: &Arc<Mutex<State>>) {
             let mut st = state.lock();
             let kva = st.ctx_eax & 0xFFFF_FFF0;
             st.safedisc_keys_va = kva;
-            set_status_text(b"Creating keys...\0".as_ptr());
+            set_status_text(c"Creating keys...");
             let base = st.safedisc_base;
             let off = st.patches_read_u32(L_0040F4C9_OFF);
             st.patches_write_u32(L_0040F4C9_OFF, base.wrapping_add(off));
@@ -683,17 +816,24 @@ pub fn inject_sd251(state: &Arc<Mutex<State>>) {
             }
             st.api_node_va = 0x2F3F8;
             drop(st);
-            crate::pe_scan::win::walk_api_chain_v2(state,keys_va);
+            crate::pe_scan::win::walk_api_chain_v2(state, keys_va);
+            writeback_api_decrypt_v2(state);
+
             let mut st = state.lock();
             for i in 0..0x80usize {
                 st.buf_api_decrypt[i * 4..i * 4 + 4].copy_from_slice(&0xA5A5A5A5u32.to_le_bytes());
             }
             st.api_node_va = 0x72720;
             drop(st);
-            crate::pe_scan::win::walk_api_chain_v2(state,sd_base);
+            crate::pe_scan::win::walk_api_chain_v2(state, sd_base);
+            writeback_api_decrypt_v2(state);
+
+            // sd+0x7D42C chain: write xor_key2/3/4 via [buf_d5d4/d5e4/d5f4]
+            writeback_xor_keys_via_chain(state, sd_base, 0x7D42C, 0x04, 0x14, 0x24);
         }
 
         // Wait for decrypt phase
+        set_status_text(c"Decrypting code & data...");
         {
             let st = state.lock();
             let ebx = sd_base.wrapping_add(0x22A5);
@@ -708,8 +848,8 @@ pub fn inject_sd251(state: &Arc<Mutex<State>>) {
             let mut st = state.lock();
             let eax = st.ctx_eax;
             read_proc_h(st.process_info, eax, st.buf_proc_mem.as_mut_ptr(), 0x10);
-            // Restore single byte at ep+0xA7
-            let ep_sub = state.lock().ep_byte.wrapping_sub(0x56);
+            // Restore single byte at ep+0xA7 (ep_byte already cached in st).
+            let ep_sub = st.ep_byte.wrapping_sub(0x56);
             write_proc_st(
                 &st,
                 ep_sub.wrapping_add(0xA7),
@@ -726,7 +866,7 @@ pub fn inject_sd251(state: &Arc<Mutex<State>>) {
         }
 
         crate::pe_scan::win::read_proc_sections(state);
-        set_status_text(b"Gathering information to rebuild...\0".as_ptr());
+        set_status_text(c"Gathering information to rebuild...");
         {
             let mut st = state.lock();
             let base = st.safedisc_base;
@@ -854,7 +994,7 @@ pub fn inject_sd260_nocd(state: &Arc<Mutex<State>>) {
                 }
             }
             if st.dw_bac == 0 {
-                set_status_text(b"Creating keys...\0".as_ptr());
+                set_status_text(c"Creating keys...");
             }
             let kva = st.safedisc_keys_va;
             let off = st.patches_read_u32(L_0040F51B_OFF);
@@ -1009,7 +1149,7 @@ unsafe fn do_nocd_path(state: &Arc<Mutex<State>>, _sd_base: u32, proc_ep: u32, _
     // arg string to L_0040D229, or skips both when input is empty (buf_misc100[0]==0).
     // The Rust port does not implement the dialog and behaves as if the user
     // entered nothing: no args appended, no patches applied.
-    set_status_text(b"Creating Loader...\0".as_ptr());
+    set_status_text(c"Creating Loader...");
 
     // Build output filename from target path
     {
@@ -1058,17 +1198,17 @@ unsafe fn do_nocd_path(state: &Arc<Mutex<State>>, _sd_base: u32, proc_ep: u32, _
         );
         CloseHandle(h);
     }
-    set_status_text(b"Done!\0".as_ptr());
+    set_status_text(c"Done!");
     MessageBoxA(
         get_h_wnd_main(),
-        b"*_NoCD_Loader.exe created. Please test it!\0".as_ptr(),
-        b"Woohoo\0".as_ptr(),
+        c"*_NoCD_Loader.exe created. Please test it!".as_ptr() as *const u8,
+        c"Woohoo".as_ptr() as *const u8,
         MB_OK,
     );
 }
 
 unsafe fn do_finalize_sd260(state: &Arc<Mutex<State>>, sd_base: u32, proc_ep: u32, bp3: u32) {
-    set_status_text(b"Decrypting code & data...\0".as_ptr());
+    set_status_text(c"Decrypting code & data...");
     let ebx = sd_base.wrapping_add(0x2B6F);
     {
         let st = state.lock();
@@ -1091,7 +1231,7 @@ unsafe fn do_finalize_sd260(state: &Arc<Mutex<State>>, sd_base: u32, proc_ep: u3
     }
 
     crate::pe_scan::win::read_proc_sections(state);
-    set_status_text(b"Gathering information to rebuild...\0".as_ptr());
+    set_status_text(c"Gathering information to rebuild...");
     {
         let mut st = state.lock();
         let base = st.safedisc_base;

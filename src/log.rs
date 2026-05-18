@@ -1,61 +1,50 @@
 #![cfg(windows)]
-//! Minimal file logger.  Writes to safedisc2cleaner.log in current dir.
-//! Avoids std::fs (less XP-runtime surface); uses raw Win32 CreateFileA/WriteFile.
+//! Minimal file logger.  Writes to safedisc2cleaner-rust.log in current dir.
 
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::fs::File;
+use std::io::Write;
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
-use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
-    Storage::FileSystem::{CreateFileA, WriteFile, CREATE_ALWAYS},
-    System::SystemInformation::GetTickCount,
-};
+static LOG: OnceLock<Mutex<Option<File>>> = OnceLock::new();
+static START: OnceLock<Instant> = OnceLock::new();
 
-// FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH (so each log line hits disk
-// before next call returns; survives process termination mid-run).
-const LOG_FLAGS: u32 = 0x8000_0080;
-
-static LOG_HANDLE: AtomicIsize = AtomicIsize::new(0);
+fn log_cell() -> &'static Mutex<Option<File>> {
+    LOG.get_or_init(|| Mutex::new(None))
+}
 
 /// Open (or truncate + reopen) the log file.  Call once at process start.
-pub unsafe fn open() {
-    let path = b"safedisc2cleaner-rust.log\0".as_ptr();
-    let h = CreateFileA(
-        path,
-        0x4000_0000, // GENERIC_WRITE
-        0x1,         // FILE_SHARE_READ (so user can tail while it runs)
-        std::ptr::null(),
-        CREATE_ALWAYS,
-        LOG_FLAGS,
-        0,
-    );
-    if h == INVALID_HANDLE_VALUE { return; }
-    LOG_HANDLE.store(h, Ordering::SeqCst);
+pub fn open() {
+    let _ = START.set(Instant::now());
+    let f = File::create("safedisc2cleaner-rust.log").ok();
+    *log_cell().lock().unwrap() = f;
     msg("--- safedisc2cleaner log open ---");
 }
 
-unsafe fn write_raw(buf: &[u8]) {
-    let h = LOG_HANDLE.load(Ordering::SeqCst);
-    if h == 0 || h == INVALID_HANDLE_VALUE { return; }
-    let mut w = 0u32;
-    WriteFile(h as HANDLE, buf.as_ptr() as *const _, buf.len() as u32,
-              &mut w, std::ptr::null_mut());
+fn write_raw(buf: &[u8]) {
+    if let Ok(mut guard) = log_cell().lock() {
+        if let Some(f) = guard.as_mut() {
+            let _ = f.write_all(buf);
+            let _ = f.flush();
+        }
+    }
 }
 
-/// Log a plain text message with timestamp prefix and newline.
-pub unsafe fn msg(s: &str) {
-    let tick = GetTickCount();
-    let line = format!("[{:08}] {}\r\n", tick, s);
+/// Log a plain text message with elapsed-ms prefix and newline.
+pub fn msg(s: &str) {
+    let ms = START.get().map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
+    let line = format!("[+{:07}ms] {}\r\n", ms, s);
     write_raw(line.as_bytes());
 }
 
 /// Log "name = 0xVAL".
-pub unsafe fn hex(name: &str, val: u32) {
+pub fn hex(name: &str, val: u32) {
     let line = format!("    {} = {:#010x}\r\n", name, val);
     write_raw(line.as_bytes());
 }
 
 /// Log small byte buffer as hex.
-pub unsafe fn bytes(name: &str, buf: &[u8]) {
+pub fn bytes(name: &str, buf: &[u8]) {
     let mut s = String::with_capacity(name.len() + buf.len() * 3 + 8);
     s.push_str("    ");
     s.push_str(name);
@@ -65,10 +54,7 @@ pub unsafe fn bytes(name: &str, buf: &[u8]) {
     write_raw(s.as_bytes());
 }
 
-/// Flush and close.  Optional -- ExitProcess flushes Win32 handles.
-pub unsafe fn close() {
-    let h = LOG_HANDLE.swap(0, Ordering::SeqCst);
-    if h != 0 && h != INVALID_HANDLE_VALUE {
-        CloseHandle(h as HANDLE);
-    }
+/// Drop the file handle (flushes + closes via Drop).  Optional.
+pub fn close() {
+    *log_cell().lock().unwrap() = None;
 }

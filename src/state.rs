@@ -7,8 +7,10 @@ use windows_sys::Win32::Foundation::HANDLE;
 // so a plain Mutex<State> is used. Raw handles are stored as isize (HANDLE).
 
 pub struct State {
-    // File I/O
-    pub lp_file_data: *mut u8, // VirtualAlloc'd file buffer
+    // File I/O.  `lp_file_data` is a heap buffer sized to `alloc_size`
+    // (which is >> the on-disk file size to leave room for added section/IAT).
+    // `file_size` tracks the logical PE size currently written.
+    pub lp_file_data: Vec<u8>,
     pub alloc_size: u32,
     pub file_size: u32,
     pub h_file_in: HANDLE,
@@ -16,9 +18,9 @@ pub struct State {
     pub h_file_handle: [HANDLE; 2],
     pub bytes_read: u32,
 
-    // PE header pointers (into lp_file_data)
-    pub p_pe_hdr: *mut u8,
-    pub p_section_hdrs: *mut u8,
+    // PE header offsets (byte offsets into lp_file_data).
+    pub pe_hdr_off: u32,
+    pub section_hdrs_off: u32,
     pub num_sections: u32,
     pub image_base: u32,
     pub ep_byte: u32, // VA of entry point (low byte = SD stub fingerprint)
@@ -39,7 +41,7 @@ pub struct State {
     pub sd_text_size: u32,
     pub sd_data_rva: u32,
     pub sd_data_size: u32,
-    pub sd_section_base: *mut u8,
+    pub sd_section_off: u32, // byte offset into lp_file_data of .sdat end
 
     // SafeDisc runtime addresses
     pub safedisc_base: u32,
@@ -137,7 +139,7 @@ pub struct State {
     pub api_s_field1_off: usize, // +0x04
     pub api_s_next_off: usize,   // +0x08
     pub api_s_flags_off: usize,  // +0x14
-    pub api_s_field6_off: usize, // +0x30 approx
+    pub api_s_field6_off: usize, // +0x2C
     pub api_rva_off: usize,
     pub api_va_off: usize,
     pub api_s_field9_off: usize,
@@ -181,7 +183,7 @@ pub struct State {
     pub h_wnd_main: HANDLE,
     pub h_instance: HANDLE,
     pub h_heap: HANDLE,
-    pub lp_file_copy: *mut u8,
+    pub lp_file_copy: Vec<u8>,
     pub h_library: HANDLE,
     pub b_about_open: u32,
     pub b_closing: u32,
@@ -235,15 +237,15 @@ impl State {
     pub fn new() -> Self {
         use crate::data::PATCHES_DATA;
         let mut s = Self {
-            lp_file_data: std::ptr::null_mut(),
+            lp_file_data: Vec::new(),
             alloc_size: 0,
             file_size: 0,
             h_file_in: 0,
             h_file_out: 0,
             h_file_handle: [0; 2],
             bytes_read: 0,
-            p_pe_hdr: std::ptr::null_mut(),
-            p_section_hdrs: std::ptr::null_mut(),
+            pe_hdr_off: 0,
+            section_hdrs_off: 0,
             num_sections: 0,
             image_base: 0,
             ep_byte: 0,
@@ -258,7 +260,7 @@ impl State {
             sd_text_size: 0,
             sd_data_rva: 0,
             sd_data_size: 0,
-            sd_section_base: std::ptr::null_mut(),
+            sd_section_off: 0,
             safedisc_base: 0,
             safedisc_keys_va: 0,
             process_info: 0,
@@ -325,18 +327,18 @@ impl State {
             buf_api_decrypt: [0; 4608],
             buf_dec_ptrs: [0; 128],
             api_struct: [0; 0x1000],
-            api_s_field1_off: 4,
-            api_s_next_off: 8,
+            api_s_field1_off: 0x04,
+            api_s_next_off: 0x08,
             api_s_flags_off: 0x14,
-            api_s_field6_off: 0x30,
-            api_rva_off: 0xA4,
-            api_va_off: 0xA8,
-            api_s_field9_off: 0xAC,
-            api_chain_ptr_off: 0xB0,
-            api_lib_idx_off: 0xBC,
-            api_lib_key_off: 0xC0,
-            api_iat_idx_off: 0xC4,
-            api_struct_data_off: 4,
+            api_s_field6_off: 0x2C,
+            api_rva_off: 0x30,
+            api_va_off: 0x34,
+            api_s_field9_off: 0x40,
+            api_chain_ptr_off: 0x44,
+            api_lib_idx_off: 0x50,
+            api_lib_key_off: 0x54,
+            api_iat_idx_off: 0x70,
+            api_struct_data_off: 0x78,
             buf_tea_input: [0; 8],
             buf_timestamps: [0; 96],
             fo_tea_key1: 0,
@@ -358,7 +360,7 @@ impl State {
             h_wnd_main: 0,
             h_instance: 0,
             h_heap: 0,
-            lp_file_copy: std::ptr::null_mut(),
+            lp_file_copy: Vec::new(),
             h_library: 0,
             b_about_open: 0,
             b_closing: 0,
@@ -461,8 +463,6 @@ impl State {
     }
 }
 
-unsafe impl Send for State {}
-unsafe impl Sync for State {}
 
 fn read_u32(buf: &[u8], off: usize) -> u32 {
     u32::from_le_bytes(buf[off..off + 4].try_into().unwrap())

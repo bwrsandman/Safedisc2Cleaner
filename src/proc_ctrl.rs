@@ -22,7 +22,7 @@ pub const CONTEXT_FLAGS: u32 = 0x1001F; // CONTEXT_FULL on x86
 // Spawn the target EXE suspended.  Returns true on success, false if
 // CreateProcessA failed (target's dependencies missing, file gone, etc.).
 // Matches spawn_target in entry.asm.
-pub unsafe fn spawn_target(state: &Arc<Mutex<State>>) -> bool {
+pub fn spawn_target(state: &Arc<Mutex<State>>) -> bool {
     use crate::gui::{get_h_wnd_main, set_status_text};
     use windows_sys::Win32::{
         Foundation::GetLastError,
@@ -30,27 +30,29 @@ pub unsafe fn spawn_target(state: &Arc<Mutex<State>>) -> bool {
         UI::WindowsAndMessaging::{MessageBoxA, MB_ICONERROR, MB_OK},
     };
 
-    set_status_text(b"Creating process...\0".as_ptr());
+    unsafe { set_status_text(c"Creating process...") };
 
-    let mut si: STARTUPINFOA = std::mem::zeroed();
+    let mut si: STARTUPINFOA = unsafe { std::mem::zeroed() };
     si.cb = std::mem::size_of::<STARTUPINFOA>() as u32;
-    let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
+    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
 
     let mut st = state.lock();
-    let ok = CreateProcessA(
-        st.sz_target_path.as_ptr(),
-        std::ptr::null_mut(),
-        std::ptr::null(),
-        std::ptr::null(),
-        0,
-        CREATE_SUSPENDED,
-        std::ptr::null(),
-        std::ptr::null(),
-        &si,
-        &mut pi,
-    );
+    let ok = unsafe {
+        CreateProcessA(
+            st.sz_target_path.as_ptr(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            CREATE_SUSPENDED,
+            std::ptr::null(),
+            std::ptr::null(),
+            &si,
+            &mut pi,
+        )
+    };
     if ok == 0 {
-        let err = GetLastError();
+        let err = unsafe { GetLastError() };
         crate::log::msg("spawn_target: CreateProcessA failed");
         crate::log::hex("GetLastError", err);
         drop(st);
@@ -58,8 +60,10 @@ pub unsafe fn spawn_target(state: &Arc<Mutex<State>>) -> bool {
             "Cannot launch target process.\nWindows error {} ({:#x}).\n\nLikely the target depends on a DLL that isn't available\non this system (common for SafeDisc-protected files\nrun outside their original CD/install context).\0",
             err, err
         );
-        MessageBoxA(get_h_wnd_main(), msg.as_ptr(),
-            b"Safedisc 2 Cleaner\0".as_ptr(), MB_OK | MB_ICONERROR);
+        unsafe {
+            MessageBoxA(get_h_wnd_main(), msg.as_ptr(),
+                c"Safedisc 2 Cleaner".as_ptr() as *const u8, MB_OK | MB_ICONERROR);
+        }
         return false;
     }
     crate::log::hex("spawn_target: process_info", pi.hProcess as u32);
@@ -70,15 +74,18 @@ pub unsafe fn spawn_target(state: &Arc<Mutex<State>>) -> bool {
     st.dw_process_id = pi.dwProcessId;
     st.dw_thread_id = pi.dwThreadId;
     st.l_004105b4 = pi.hThread as u32;
-    set_status_text(b"Gathering information...\0".as_ptr());
+    unsafe { set_status_text(c"Gathering information...") };
     true
 }
 
 // Read `len` bytes from `va` in target process into `dst`.
+//
+// SAFETY: `dst` must point to at least `len` writable bytes.
 pub unsafe fn read_proc(state: &State, va: u32, dst: *mut u8, len: usize) -> bool {
     read_proc_h(state.process_info, va, dst, len)
 }
 
+// SAFETY: `dst` must point to at least `len` writable bytes.
 pub unsafe fn read_proc_h(process_h: u32, va: u32, dst: *mut u8, len: usize) -> bool {
     ReadProcessMemory(
         process_h as usize as HANDLE,
@@ -90,6 +97,8 @@ pub unsafe fn read_proc_h(process_h: u32, va: u32, dst: *mut u8, len: usize) -> 
 }
 
 // Write `len` bytes from `src` to `va` in target process.
+//
+// SAFETY: `src` must point to at least `len` readable bytes.
 pub unsafe fn write_proc(state: &State, va: u32, src: *const u8, len: usize) -> bool {
     WriteProcessMemory(
         state.process_info as usize as HANDLE,
@@ -101,20 +110,20 @@ pub unsafe fn write_proc(state: &State, va: u32, src: *const u8, len: usize) -> 
 }
 
 // Write `len` bytes from `src` to `va` using a MutexGuard for shared state.
-pub unsafe fn write_proc_st(st: &State, va: u32, src: &[u8]) -> bool {
-    write_proc(st, va, src.as_ptr(), src.len())
+pub fn write_proc_st(st: &State, va: u32, src: &[u8]) -> bool {
+    unsafe { write_proc(st, va, src.as_ptr(), src.len()) }
 }
 
 // Poll GetThreadContext until EIP == target_va, with 100ms sleeps.
 // Returns false on GetThreadContext failure or timeout (30s -- target hung).
 // ExitProcess from on_close kills the worker; no cancel flag needed.
-pub unsafe fn wait_for_eip(state: &Arc<Mutex<State>>, target_va: u32) -> bool {
+pub fn wait_for_eip(state: &Arc<Mutex<State>>, target_va: u32) -> bool {
     const MAX_ITERS: u32 = 300; // 300 * 100ms = 30s
     for _ in 0..MAX_ITERS {
         let h_thread = state.lock().l_004105b4 as usize as HANDLE;
-        let mut ctx: CONTEXT = std::mem::zeroed();
+        let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
         ctx.ContextFlags = CONTEXT_FLAGS;
-        if GetThreadContext(h_thread, &mut ctx) == 0 {
+        if unsafe { GetThreadContext(h_thread, &mut ctx) } == 0 {
             return false;
         }
         if ctx.Eip == target_va {
@@ -123,19 +132,19 @@ pub unsafe fn wait_for_eip(state: &Arc<Mutex<State>>, target_va: u32) -> bool {
             st.ctx_eax = ctx.Eax;
             return true;
         }
-        Sleep(100);
+        unsafe { Sleep(100) };
     }
     false
 }
 
 // Poll with a 1ms sleep -- used for tight inner loops.  30s timeout.
-pub unsafe fn wait_for_eip_1ms(state: &Arc<Mutex<State>>, target_va: u32) -> bool {
+pub fn wait_for_eip_1ms(state: &Arc<Mutex<State>>, target_va: u32) -> bool {
     const MAX_ITERS: u32 = 30_000; // 30s
     for _ in 0..MAX_ITERS {
         let h_thread = state.lock().l_004105b4 as usize as HANDLE;
-        let mut ctx: CONTEXT = std::mem::zeroed();
+        let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
         ctx.ContextFlags = CONTEXT_FLAGS;
-        if GetThreadContext(h_thread, &mut ctx) == 0 {
+        if unsafe { GetThreadContext(h_thread, &mut ctx) } == 0 {
             return false;
         }
         if ctx.Eip == target_va {
@@ -145,19 +154,19 @@ pub unsafe fn wait_for_eip_1ms(state: &Arc<Mutex<State>>, target_va: u32) -> boo
             copy_ctx(&mut st.ctx_esp_area, &ctx);
             return true;
         }
-        Sleep(1);
+        unsafe { Sleep(1) };
     }
     false
 }
 
 // 400ms poll variant.  30s timeout (75 iterations).
-pub unsafe fn wait_for_eip_400ms(state: &Arc<Mutex<State>>, target_va: u32) -> bool {
+pub fn wait_for_eip_400ms(state: &Arc<Mutex<State>>, target_va: u32) -> bool {
     const MAX_ITERS: u32 = 75;
     for _ in 0..MAX_ITERS {
         let h_thread = state.lock().l_004105b4 as usize as HANDLE;
-        let mut ctx: CONTEXT = std::mem::zeroed();
+        let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
         ctx.ContextFlags = CONTEXT_FLAGS;
-        if GetThreadContext(h_thread, &mut ctx) == 0 {
+        if unsafe { GetThreadContext(h_thread, &mut ctx) } == 0 {
             return false;
         }
         if ctx.Eip == target_va {
@@ -166,43 +175,45 @@ pub unsafe fn wait_for_eip_400ms(state: &Arc<Mutex<State>>, target_va: u32) -> b
             st.ctx_eax = ctx.Eax;
             return true;
         }
-        Sleep(400);
+        unsafe { Sleep(400) };
     }
     false
 }
 
 // Set EIP in the target thread's context to redirect execution.
-pub unsafe fn set_eip(state: &Arc<Mutex<State>>, new_eip: u32) {
+pub fn set_eip(state: &Arc<Mutex<State>>, new_eip: u32) {
     let h_thread = state.lock().l_004105b4 as usize as HANDLE;
-    let mut ctx: CONTEXT = std::mem::zeroed();
+    let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
     ctx.ContextFlags = CONTEXT_FLAGS;
-    GetThreadContext(h_thread, &mut ctx);
-    ctx.Eip = new_eip;
-    SetThreadContext(h_thread, &ctx);
+    unsafe {
+        GetThreadContext(h_thread, &mut ctx);
+        ctx.Eip = new_eip;
+        SetThreadContext(h_thread, &ctx);
+    }
 }
 
 // Resume the target thread.
-pub unsafe fn resume(state: &Arc<Mutex<State>>) {
+pub fn resume(state: &Arc<Mutex<State>>) {
     let h = state.lock().l_004105b4 as usize as HANDLE;
-    ResumeThread(h);
+    unsafe { ResumeThread(h) };
 }
 
 // Convenience: write 2-byte infinite-loop trap (EB FE) to va.
-pub unsafe fn write_jmp_self(st: &State, va: u32) {
-    write_proc(st, va, [0xEB, 0xFE].as_ptr(), 2);
+pub fn write_jmp_self(st: &State, va: u32) {
+    write_proc_st(st, va, &[0xEB, 0xFE]);
 }
 
 // Read a u32 from target process at va.
-pub unsafe fn read_u32(st: &State, va: u32) -> u32 {
+pub fn read_u32(st: &State, va: u32) -> u32 {
     let mut v = 0u32;
-    read_proc(st, va, &mut v as *mut u32 as *mut u8, 4);
+    unsafe { read_proc(st, va, &mut v as *mut u32 as *mut u8, 4) };
     v
 }
 
 // Read a u16 from target process at va.
-pub unsafe fn read_u16(st: &State, va: u32) -> u16 {
+pub fn read_u16(st: &State, va: u32) -> u16 {
     let mut v = 0u16;
-    read_proc(st, va, &mut v as *mut u16 as *mut u8, 2);
+    unsafe { read_proc(st, va, &mut v as *mut u16 as *mut u8, 2) };
     v
 }
 

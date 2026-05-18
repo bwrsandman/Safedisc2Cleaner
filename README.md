@@ -70,6 +70,46 @@ On Windows, wine is not needed -- TASM runs natively:
 python build.py --tasm C:\tasm
 ```
 
+## PE / SafeDisc layout map
+
+`scripts/pe_map.py` prints a section map of any PE file with SafeDisc
+encryption status annotated.  Works on the cleaner's own outputs (cleaned
+or original) and on any SafeDisc 2.x protected target.
+
+```sh
+python3 scripts/pe_map.py path/to/target.exe
+```
+
+Optional second/third args: Phase 0c dump files (`text_encrypted.bin`,
+`text_decrypted.bin`) -- shows how much of the encrypted section has been
+captured.
+
+```sh
+python3 scripts/pe_map.py target.exe text_encrypted.bin text_decrypted.bin
+```
+
+Example output:
+
+```
+target.exe: 0x81b58f bytes (8.1M)
+  SafeDisc 2.10.030 signature detected
+
+idx name           VA       VSize      PtrRaw      SzRaw  status
+  0 .text     0x00001000 0x003e91cd 0x00001000 0x003ea000  ENCRYPTED on disk
+  1 .rdata    0x003eb000 0x0010a2de 0x003eb000 0x0010b000  plain
+  2 .data     0x004f6000 0x005e9b00 0x004f6000 0x00268000  plain
+  3 SELFMOD   0x00ae0000 0x00000bed 0x0075e000 0x00001000  SafeDisc-added ***
+  4 .rsrc     0x00ae1000 0x0000393e 0x0075f000 0x00004000  plain
+  5 stxt774   0x00ae5000 0x00000571 0x00764000 0x00001000  SafeDisc-added ***
+  6 stxt371   0x00ae6000 0x00003764 0x00765000 0x00003800  SafeDisc-added ***
+
+capture: 64.0K of .text (1.60%)
+
+progress bar (each cell = ~1% of file):
+#############################...............................
+legend: # = encrypted code, S = SafeDisc-added section, . = plain
+```
+
 ## Tests
 
 Two TASM-built console exes exercise the assembly with deterministic inputs and

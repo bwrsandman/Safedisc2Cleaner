@@ -14,6 +14,8 @@ mod big_decrypt;
 #[cfg(windows)]
 mod data;
 #[cfg(windows)]
+mod dump;
+#[cfg(windows)]
 mod file_write;
 #[cfg(windows)]
 mod gui;
@@ -32,21 +34,66 @@ mod state;
 
 #[cfg(windows)]
 fn main() {
-    unsafe { log::open(); }
+    let args: Vec<String> = std::env::args().collect();
+    log::open();
     install_panic_hook();
-    gui::run();
+
+    // CLI: first non-flag arg = target path.  Flags are dump toggles.
+    let mut target: Option<String> = None;
+    for a in &args[1..] {
+        match a.as_str() {
+            "--dump-sd"        => dump::set_flag_dump_sd(true),
+            "--dump-decryptor" => dump::set_flag_dump_decryptor(true),
+            "--dump-text"      => dump::set_flag_dump_text(true),
+            "--trace-eip"      => dump::set_flag_trace_eip(true),
+            s if s.starts_with("--") => {
+                eprintln!("unknown flag: {s}");
+            }
+            s => {
+                if target.is_none() { target = Some(s.to_string()); }
+            }
+        }
+    }
+
+    if let Some(path) = target {
+        headless_run(&path);
+    } else {
+        gui::run();
+    }
+}
+
+#[cfg(windows)]
+fn headless_run(target_path: &str) {
+    use std::sync::Arc;
+    use parking_lot::Mutex;
+
+    dump::set_headless(true);
+    let state = Arc::new(Mutex::new(state::State::new()));
+    {
+        let mut st = state.lock();
+        st.ui_ver_a = 1;            // keep full file (matches GUI default "version A")
+        let bytes = target_path.as_bytes();
+        let n = bytes.len().min(254);
+        st.sz_target_path[..n].copy_from_slice(&bytes[..n]);
+        st.sz_target_path[n] = 0;
+    }
+    inject::unwrap_thread_proc(state);
 }
 
 #[cfg(windows)]
 fn install_panic_hook() {
+    use std::ffi::CString;
     use std::panic;
     panic::set_hook(Box::new(|info| {
-        let msg = format!("Panic: {info}\0");
+        // Strip any interior NULs so CString::new can't fail on a panic message.
+        let raw = format!("Panic: {info}");
+        let msg = CString::new(raw.replace('\0', "?"))
+            .unwrap_or_else(|_| CString::new("Panic (unprintable)").unwrap());
         unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxA(
                 0,
-                msg.as_ptr(),
-                b"Safedisc 2 Cleaner -- crash\0".as_ptr(),
+                msg.as_ptr() as *const u8,
+                c"Safedisc 2 Cleaner -- crash".as_ptr() as *const u8,
                 windows_sys::Win32::UI::WindowsAndMessaging::MB_OK
                     | windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
             );

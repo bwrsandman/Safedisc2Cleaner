@@ -1,5 +1,6 @@
 #![cfg(windows)]
 
+use std::ffi::CStr;
 use std::sync::Arc;
 use parking_lot::Mutex;
 
@@ -26,6 +27,10 @@ use crate::{
 pub const IDC_RADIO_VER_A: i32 = 0x401;
 pub const IDC_RADIO_OPT_A: i32 = 0x3FC;
 pub const IDC_CHK_OPT: i32 = 0x406;
+pub const IDC_CHK_DUMP_SD:        i32 = 1040;
+pub const IDC_CHK_DUMP_DECRYPTOR: i32 = 1041;
+pub const IDC_CHK_DUMP_TEXT:      i32 = 1042;
+pub const IDC_CHK_TRACE_EIP:      i32 = 1043;
 
 #[derive(Debug)]
 enum Action {
@@ -55,13 +60,22 @@ pub fn unwrap_thread_proc(state: Arc<Mutex<State>>) {
             st.ui_opt_a = IsDlgButtonChecked(hwnd, IDC_RADIO_OPT_A);
             st.ui_nocd = IsDlgButtonChecked(hwnd, IDC_CHK_OPT);
         }
+        // Read dump-option checkboxes -> dump module flags.
+        crate::dump::set_flag_dump_sd(
+            IsDlgButtonChecked(hwnd, IDC_CHK_DUMP_SD) != 0);
+        crate::dump::set_flag_dump_decryptor(
+            IsDlgButtonChecked(hwnd, IDC_CHK_DUMP_DECRYPTOR) != 0);
+        crate::dump::set_flag_dump_text(
+            IsDlgButtonChecked(hwnd, IDC_CHK_DUMP_TEXT) != 0);
+        crate::dump::set_flag_trace_eip(
+            IsDlgButtonChecked(hwnd, IDC_CHK_TRACE_EIP) != 0);
 
         // Open file dialog
         if !open_file_dialog(&state) {
             cleanup_and_reset(&state);
             return;
         }
-        set_status_text(b"Reading file...\0".as_ptr());
+        set_status_text(c"Reading file...");
 
         // Lowercase path and open file
         {
@@ -80,7 +94,7 @@ pub fn unwrap_thread_proc(state: Arc<Mutex<State>>) {
             );
             if h == INVALID_HANDLE_VALUE {
                 drop(st);
-                err(&state, b"Can't open file!\0".as_ptr());
+                err(&state, c"Can't open file!");
                 return;
             }
             st.h_file_in = h;
@@ -95,28 +109,23 @@ pub fn unwrap_thread_proc(state: Arc<Mutex<State>>) {
             st.file_size = sz;
             let alloc = ((sz + 0x10000) & 0x3FFF_0000) as usize;
             st.alloc_size = alloc as u32;
-            let buf = VirtualAlloc(std::ptr::null(), alloc, MEM_COMMIT, PAGE_READWRITE) as *mut u8;
-            if buf.is_null() {
-                CloseHandle(h);
-                drop(st);
-                err(&state, b"Cannot allocate memory!\0".as_ptr());
-                return;
-            }
-            st.lp_file_data = buf;
+            // Heap-allocated, zero-initialized buffer sized to alloc.
+            // Replaces the original VirtualAlloc(PAGE_READWRITE) buffer.
+            st.lp_file_data = vec![0u8; alloc];
             let mut nr: u32 = 0;
-            ReadFile(h, buf as *mut _, sz, &mut nr, std::ptr::null_mut());
+            ReadFile(h, st.lp_file_data.as_mut_ptr() as *mut _, sz, &mut nr, std::ptr::null_mut());
             CloseHandle(h);
             if nr != sz {
                 drop(st);
-                err(&state, b"Cannot read from encrypted file.\0".as_ptr());
+                err(&state, c"Cannot read from encrypted file.");
                 return;
             }
 
             // Validate MZ/PE headers
-            let d = std::slice::from_raw_parts(buf, sz as usize);
+            let d = &st.lp_file_data[..sz as usize];
             if d.len() < 0x40 || u16::from_le_bytes([d[0], d[1]]) != 0x5A4D {
                 drop(st);
-                err(&state, b"This is not a valid PE file.\0".as_ptr());
+                err(&state, c"This is not a valid PE file.");
                 return;
             }
             let pe_off = u32::from_le_bytes(d[0x3C..0x40].try_into().unwrap()) as usize;
@@ -124,17 +133,18 @@ pub fn unwrap_thread_proc(state: Arc<Mutex<State>>) {
                 || u32::from_le_bytes(d[pe_off..pe_off + 4].try_into().unwrap()) != 0x4550
             {
                 drop(st);
-                err(&state, b"This is not a valid PE file.\0".as_ptr());
+                err(&state, c"This is not a valid PE file.");
                 return;
             }
-            let pe = buf.add(pe_off);
-            st.p_pe_hdr = pe;
-            st.num_sections = u16::from_le_bytes([d[pe_off + 6], d[pe_off + 7]]) as u32;
-            st.image_base = u32::from_le_bytes(d[pe_off + 0x34..pe_off + 0x38].try_into().unwrap());
+            let num_sections = u16::from_le_bytes([d[pe_off + 6], d[pe_off + 7]]) as u32;
+            let image_base = u32::from_le_bytes(d[pe_off + 0x34..pe_off + 0x38].try_into().unwrap());
             let ep_rva = u32::from_le_bytes(d[pe_off + 0x28..pe_off + 0x2C].try_into().unwrap());
-            st.ep_byte = st.image_base.wrapping_add(ep_rva);
             let opt_sz = u16::from_le_bytes([d[pe_off + 20], d[pe_off + 21]]) as usize;
-            st.p_section_hdrs = pe.add(0x18 + opt_sz);
+            st.pe_hdr_off = pe_off as u32;
+            st.num_sections = num_sections;
+            st.image_base = image_base;
+            st.ep_byte = image_base.wrapping_add(ep_rva);
+            st.section_hdrs_off = pe_off as u32 + 0x18 + opt_sz as u32;
 
             // .exe vs .dll
             let path_end = st
@@ -149,12 +159,12 @@ pub fn unwrap_thread_proc(state: Arc<Mutex<State>>) {
                 st.is_dll = 0;
             } else {
                 drop(st);
-                err(&state, b"Filename doesn't end with EXE or DLL.\nPlease rename the file and try again.\0".as_ptr());
+                err(&state, c"Filename doesn't end with EXE or DLL.\nPlease rename the file and try again.");
                 return;
             }
         }
 
-        set_status_text(b"Scanning for version...\0".as_ptr());
+        set_status_text(c"Scanning for version...");
 
         crate::log::msg("=== Unwrap clicked ===");
         {
@@ -205,13 +215,16 @@ pub fn unwrap_thread_proc(state: Arc<Mutex<State>>) {
     }
 }
 
-unsafe fn scan_version(state: &Arc<Mutex<State>>) -> Result<Action, *const u8> {
+fn scan_version(state: &Arc<Mutex<State>>) -> Result<Action, &'static CStr> {
     let mut st = state.lock();
-    let d = std::slice::from_raw_parts(st.lp_file_data, st.file_size as usize);
+    let d = &st.lp_file_data[..st.file_size as usize];
 
     // Scan dword-aligned for 'BoG_' marker (MASM '_GoB' = 0x5F476F42; in memory LE = 42 6F 47 5F = "BoG_")
     let limit = d.len().saturating_sub(0x100);
     let mut found = false;
+    let mut major_out = 0u32;
+    let mut minor_out = 0u32;
+    let mut build_out = 0u32;
     let mut i = 4usize;
     while i + 0x30 <= limit {
         if &d[i..i + 4] == b"BoG_"
@@ -219,9 +232,9 @@ unsafe fn scan_version(state: &Arc<Mutex<State>>) -> Result<Action, *const u8> {
         {
             let major = u32::from_le_bytes(d[i + 0x20..i + 0x24].try_into().unwrap());
             if major != 0 {
-                st.sd_ver_major = major;
-                st.sd_ver_minor = u32::from_le_bytes(d[i + 0x24..i + 0x28].try_into().unwrap());
-                st.sd_ver_build = u32::from_le_bytes(d[i + 0x28..i + 0x2C].try_into().unwrap());
+                major_out = major;
+                minor_out = u32::from_le_bytes(d[i + 0x24..i + 0x28].try_into().unwrap());
+                build_out = u32::from_le_bytes(d[i + 0x28..i + 0x2C].try_into().unwrap());
                 found = true;
                 break;
             }
@@ -229,8 +242,11 @@ unsafe fn scan_version(state: &Arc<Mutex<State>>) -> Result<Action, *const u8> {
         i += 4;
     }
     if !found {
-        return Err(b"This file is not protected with Safedisc 2.\0".as_ptr());
+        return Err(c"This file is not protected with Safedisc 2.");
     }
+    st.sd_ver_major = major_out;
+    st.sd_ver_minor = minor_out;
+    st.sd_ver_build = build_out;
 
     // Extract section fields.
     // SafeDisc appends 2 sections: .stxt (second-to-last) and .sdat (last).
@@ -239,16 +255,21 @@ unsafe fn scan_version(state: &Arc<Mutex<State>>) -> Result<Action, *const u8> {
     // Assembly offsets 0xDC/0xD8/0xE4/0xE0 from pPEHdr+(n-1)*0x28 resolve to
     // pSectionHdrs+(n-2)*0x28 + 0x0C/0x08/0x14/0x10 respectively.
     let n = st.num_sections as usize;
-    let sec_base = st.p_section_hdrs as usize - st.lp_file_data as usize;
+    let sec_base = st.section_hdrs_off as usize;
     let stxt = sec_base + (n - 2) * 0x28; // second-to-last = .stxt
     let sdat = sec_base + (n - 1) * 0x28; // last = .sdat
-    st.sd_text_rva  = u32::from_le_bytes(d[stxt + 0x0C..stxt + 0x10].try_into().unwrap()); // VirtualAddress
-    st.sd_text_size = u32::from_le_bytes(d[stxt + 0x08..stxt + 0x0C].try_into().unwrap()); // VirtualSize
-    st.sd_data_rva  = u32::from_le_bytes(d[stxt + 0x14..stxt + 0x18].try_into().unwrap()); // PointerToRawData
-    st.sd_data_size = u32::from_le_bytes(d[stxt + 0x10..stxt + 0x14].try_into().unwrap()); // SizeOfRawData
+    let d = &st.lp_file_data[..st.file_size as usize];
+    let sd_text_rva  = u32::from_le_bytes(d[stxt + 0x0C..stxt + 0x10].try_into().unwrap()); // VirtualAddress
+    let sd_text_size = u32::from_le_bytes(d[stxt + 0x08..stxt + 0x0C].try_into().unwrap()); // VirtualSize
+    let sd_data_rva  = u32::from_le_bytes(d[stxt + 0x14..stxt + 0x18].try_into().unwrap()); // PointerToRawData
+    let sd_data_size = u32::from_le_bytes(d[stxt + 0x10..stxt + 0x14].try_into().unwrap()); // SizeOfRawData
     let ptr_raw = u32::from_le_bytes(d[sdat + 0x14..sdat + 0x18].try_into().unwrap()); // .sdat PointerToRawData
     let raw_sz  = u32::from_le_bytes(d[sdat + 0x10..sdat + 0x14].try_into().unwrap()); // .sdat SizeOfRawData
-    st.sd_section_base = st.lp_file_data.add((ptr_raw + raw_sz) as usize);
+    st.sd_text_rva = sd_text_rva;
+    st.sd_text_size = sd_text_size;
+    st.sd_data_rva = sd_data_rva;
+    st.sd_data_size = sd_data_size;
+    st.sd_section_off = ptr_raw + raw_sz;
 
     let major = st.sd_ver_major;
     let minor = st.sd_ver_minor;
@@ -258,7 +279,7 @@ unsafe fn scan_version(state: &Arc<Mutex<State>>) -> Result<Action, *const u8> {
     let nocd = st.ui_nocd != 0;
     drop(st);
 
-    dispatch(major, minor, build, ep_low, is_dll, nocd, state)
+    unsafe { dispatch(major, minor, build, ep_low, is_dll, nocd, state) }
 }
 
 // Format version like assembly "v%.1u.%.2u.%.3u" padded to 12 chars with spaces.
@@ -267,20 +288,26 @@ fn ver_str(major: u32, minor: u32, build: u32) -> String {
     format!("{:<12}", s)
 }
 
-// Build null-terminated message bytes from a Rust string.
-fn msg_bytes(s: String) -> Vec<u8> {
-    let mut b = s.into_bytes();
-    b.push(0);
-    b
+// Build a null-terminated C string from an owned Rust string for FFI use.
+fn msg_bytes(s: String) -> std::ffi::CString {
+    std::ffi::CString::new(s).expect("msg contains interior NUL")
 }
 
-unsafe fn show_msg(msg: &[u8]) {
-    MessageBoxA(
-        get_h_wnd_main(),
-        msg.as_ptr(),
-        b"Safedisc 2 Cleaner\0".as_ptr(),
-        MB_OK,
-    );
+fn show_msg(msg: &CStr) {
+    if crate::dump::is_headless() {
+        if let Ok(s) = msg.to_str() {
+            crate::log::msg(&format!("[show_msg suppressed] {}", s.replace('\n', " | ")));
+        }
+        return;
+    }
+    unsafe {
+        MessageBoxA(
+            get_h_wnd_main(),
+            msg.as_ptr() as *const u8,
+            c"Safedisc 2 Cleaner".as_ptr() as *const u8,
+            MB_OK,
+        );
+    }
 }
 
 unsafe fn dispatch(
@@ -291,7 +318,7 @@ unsafe fn dispatch(
     is_dll: bool,
     nocd: bool,
     state: &Arc<Mutex<State>>,
-) -> Result<Action, *const u8> {
+) -> Result<Action, &'static CStr> {
     let ver = ver_str(major, minor, build);
 
     // major == 1: SafeDisc 1, show "Safedisc v1.xx.xxx detected\n\nPlease use unSafedisc..."
@@ -336,7 +363,7 @@ unsafe fn dispatch(
                 }
                 (0x28, 0x4A) => Ok(Action::Sd211),
                 (0x28, _) => {
-                    show_msg(b"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.\0");
+                    show_msg(c"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.");
                     Ok(Action::Reset)
                 }
                 _ => {
@@ -372,7 +399,7 @@ unsafe fn dispatch(
                 }
             }
             (0x1E, _) => {
-                show_msg(b"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.\0");
+                show_msg(c"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.");
                 Ok(Action::Reset)
             }
             _ => {
@@ -405,7 +432,7 @@ unsafe fn dispatch(
                 show_msg(&msg);
                 Ok(Action::Sd205Dll)
             } else if build == 0x1E {
-                show_msg(b"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.\0");
+                show_msg(c"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.");
                 Ok(Action::Reset)
             } else {
                 if is_dll {
@@ -458,7 +485,7 @@ unsafe fn dispatch(
                 }
             }
             0x0A | 0x14 | 0x28 | 0x3C => {
-                show_msg(b"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.\0");
+                show_msg(c"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.");
                 Ok(Action::Reset)
             }
             _ => {
@@ -502,7 +529,7 @@ unsafe fn dispatch(
                     Ok(Action::Sd230)
                 }
                 0x1E | 0x1F | 0x21 => {
-                    show_msg(b"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.\0");
+                    show_msg(c"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.");
                     Ok(Action::Reset)
                 }
                 _ => {
@@ -542,7 +569,7 @@ unsafe fn dispatch(
                     Ok(Action::Sd240)
                 }
                 0x0A | 0x0B => {
-                    show_msg(b"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.\0");
+                    show_msg(c"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.");
                     Ok(Action::Reset)
                 }
                 _ => {
@@ -582,7 +609,7 @@ unsafe fn dispatch(
                     Ok(Action::Sd251)
                 }
                 0x14 | 0x15 => {
-                    show_msg(b"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.\0");
+                    show_msg(c"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.");
                     Ok(Action::Reset)
                 }
                 _ => {
@@ -621,7 +648,7 @@ unsafe fn dispatch(
                 return Ok(Action::Reset);
             }
             if ep_low != 0x56 {
-                show_msg(b"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.\0");
+                show_msg(c"Although the Safedisc tag has been found,\nthe entry point doesn't refer to Safedisc code.\nProbably this file has already been cleaned.");
                 return Ok(Action::Reset);
             }
             if is_dll {
@@ -669,6 +696,14 @@ unsafe fn dispatch(
 }
 
 unsafe fn open_file_dialog(state: &Arc<Mutex<State>>) -> bool {
+    // Headless / scripted mode: if sz_target_path is already populated (set by
+    // main() from argv), skip the file dialog entirely.
+    {
+        let st = state.lock();
+        if st.sz_target_path[0] != 0 {
+            return true;
+        }
+    }
     let mut st = state.lock();
     let mut ofn: OPENFILENAMEA = std::mem::zeroed();
     ofn.lStructSize = std::mem::size_of_val(&ofn) as u32;
@@ -682,23 +717,29 @@ unsafe fn open_file_dialog(state: &Arc<Mutex<State>>) -> bool {
 }
 
 pub fn err_heap_create(state: &Arc<Mutex<State>>) {
-    err(state, b"Cannot create heap!\0".as_ptr());
+    err(state, c"Cannot create heap!");
 }
 pub fn err_heap_alloc(state: &Arc<Mutex<State>>) {
-    err(state, b"Cannot allocate heap!\0".as_ptr());
+    err(state, c"Cannot allocate heap!");
 }
 pub fn err_not_done(state: &Arc<Mutex<State>>) {
-    err(state, b"Process not finished successfully.\n\nLicense must be still valid\nor you must have a valid response code\nin order to create a cleaned file.\0".as_ptr());
+    err(state, c"Process not finished successfully.\n\nLicense must be still valid\nor you must have a valid response code\nin order to create a cleaned file.");
 }
 
-fn err(state: &Arc<Mutex<State>>, msg: *const u8) {
-    unsafe {
-        MessageBoxA(
-            get_h_wnd_main(),
-            msg,
-            b"Safedisc 2 Cleaner\0".as_ptr(),
-            MB_OK,
-        );
+fn err(state: &Arc<Mutex<State>>, msg: &CStr) {
+    if crate::dump::is_headless() {
+        if let Ok(s) = msg.to_str() {
+            crate::log::msg(&format!("[err suppressed] {}", s.replace('\n', " | ")));
+        }
+    } else {
+        unsafe {
+            MessageBoxA(
+                get_h_wnd_main(),
+                msg.as_ptr() as *const u8,
+                c"Safedisc 2 Cleaner".as_ptr() as *const u8,
+                MB_OK,
+            );
+        }
     }
     cleanup_and_reset(state);
 }
@@ -706,6 +747,12 @@ fn err(state: &Arc<Mutex<State>>, msg: *const u8) {
 pub fn cleanup_and_reset(state: &Arc<Mutex<State>>) {
     unsafe {
         let mut st = state.lock();
+        // In dump mode the target was aborted mid-decryption -- kill it so it
+        // doesn't keep spinning in our stub or in SafeDisc's loader code.
+        if crate::dump::any_enabled() && st.process_info != 0 {
+            use windows_sys::Win32::System::Threading::TerminateProcess;
+            TerminateProcess(st.process_info as usize as HANDLE, 1);
+        }
         // Restore EP bytes in target process if needed
         if st.is_exe_flag != 0 && st.process_info != 0 {
             use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
@@ -717,13 +764,7 @@ pub fn cleanup_and_reset(state: &Arc<Mutex<State>>) {
                 std::ptr::null_mut(),
             );
         }
-        if !st.lp_file_data.is_null() {
-            VirtualFree(
-                st.lp_file_data as *mut _,
-                st.alloc_size as usize,
-                MEM_RELEASE,
-            );
-        }
+        // lp_file_data is a Vec<u8>; State::new() below drops it.
         if st.h_file_in != 0 {
             CloseHandle(st.h_file_in);
         }
@@ -734,7 +775,7 @@ pub fn cleanup_and_reset(state: &Arc<Mutex<State>>) {
             CloseHandle(st.h_thread as usize as HANDLE);
         }
         *st = State::new();
-        set_status_text(b"Press Unwrap to open protected file.\0".as_ptr());
+        set_status_text(c"Press Unwrap to open protected file.");
         set_b_closing(0);
     }
 }
@@ -743,9 +784,9 @@ pub fn write_output(state: &Arc<Mutex<State>>) {
     unsafe {
         let mut st = state.lock();
         let name = if st.is_dll != 0 {
-            b"SD2cleaned.dll\0".as_ptr()
+            c"SD2cleaned.dll".as_ptr() as *const u8
         } else {
-            b"SD2cleaned.exe\0".as_ptr()
+            c"SD2cleaned.exe".as_ptr() as *const u8
         };
         let h = CreateFileA(
             name,
@@ -759,7 +800,7 @@ pub fn write_output(state: &Arc<Mutex<State>>) {
         let mut w = 0u32;
         WriteFile(
             h,
-            st.lp_file_data as *const _,
+            st.lp_file_data.as_ptr() as *const _,
             st.file_size,
             &mut w,
             std::ptr::null_mut(),
@@ -771,14 +812,14 @@ pub fn write_output(state: &Arc<Mutex<State>>) {
             &st.ft_write[0] as *const u64 as *const _,
         );
         CloseHandle(h);
-        set_status_text(b"Done!\0".as_ptr());
+        set_status_text(c"Done!");
         let msg = if st.is_dll != 0 {
             b"SD2Cleaned.dll created. Please rename it & test it !\n\nIf you want to unwrap another file, please restart the program.\0" as &[u8]
         } else {
             b"SD2Cleaned.exe created. Please test it !\0" as &[u8]
         };
         drop(st);
-        MessageBoxA(get_h_wnd_main(), msg.as_ptr(), b"Woohoo\0".as_ptr(), MB_OK);
+        MessageBoxA(get_h_wnd_main(), msg.as_ptr(), c"Woohoo".as_ptr() as *const u8, MB_OK);
     }
 }
 

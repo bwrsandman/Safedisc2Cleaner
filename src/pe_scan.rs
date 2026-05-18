@@ -309,51 +309,23 @@ use parking_lot::Mutex;
     /// Walk API chain v1 using the State's api_struct + process handle.
     pub fn walk_api_chain_v1(state: &Arc<Mutex<State>>, ebx_base: u32) {
         use super::*;
-        let h_process = {
-            let st = state.lock();
-            st.process_info as usize as windows_sys::Win32::Foundation::HANDLE
-        };
-        let api_lib_key = state.lock().api_lib_key();
-        let mut api_struct_local;
-        let mut buf_api_decrypt_copy;
-        {
-            let mut st = state.lock();
-            api_struct_local = st.api_struct;
-            buf_api_decrypt_copy = vec![0u32; st.buf_api_decrypt.len() / 4 + 64];
-        }
-        let h_proc = h_process;
-        let node_va = state.lock().api_node_va;
-        walk_api_chain_v1(
-            node_va,
-            ebx_base,
-            api_lib_key,
-            &mut api_struct_local,
-            &mut buf_api_decrypt_copy,
-            &mut |addr: u32, buf: &mut [u8]| unsafe {
-                ReadProcessMemory(
-                    h_proc, addr as *const _, buf.as_mut_ptr() as *mut _, buf.len(),
-                    std::ptr::null_mut(),
-                ) != 0
-            },
-        );
-        {
-            let mut st = state.lock();
-            st.api_struct = api_struct_local;
-        }
-    }
-
-    /// Walk API chain v2 using State; stores return value (esi) in api_result.
-    pub fn walk_api_chain_v2(state: &Arc<Mutex<State>>, ebx_base: u32) {
-        use super::*;
-        let h_process = state.lock().process_info as usize
+        let mut st = state.lock();
+        let h_process = st.process_info as usize
             as windows_sys::Win32::Foundation::HANDLE;
-        let node_va = state.lock().api_node_va;
-        let mut api_struct_local = state.lock().api_struct;
-        let mut dummy = vec![0u32; 64];
-        let result = walk_api_chain_v2(
-            node_va, ebx_base,
+        let api_lib_key = st.api_lib_key();
+        let node_va = st.api_node_va;
+        let mut api_struct_local = st.api_struct;
+        let n = st.buf_api_decrypt.len() / 4;
+        let mut decrypt_words: Vec<u32> = st.buf_api_decrypt
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        drop(st);
+
+        let result = walk_api_chain_v1(
+            node_va, ebx_base, api_lib_key,
             &mut api_struct_local,
-            &mut dummy,
+            &mut decrypt_words,
             &mut |addr: u32, buf: &mut [u8]| unsafe {
                 ReadProcessMemory(
                     h_process, addr as *const _, buf.as_mut_ptr() as *mut _, buf.len(),
@@ -361,14 +333,53 @@ use parking_lot::Mutex;
                 ) != 0
             },
         );
+
         let mut st = state.lock();
         st.api_struct = api_struct_local;
-        // Store walk result (esi = derived seed VA) for retrieval by last_walk_result()
-        // Reuse api_chain_head as a scratch field since it's set earlier in the flow
+        for i in 0..n {
+            st.buf_api_decrypt[i * 4..i * 4 + 4]
+                .copy_from_slice(&decrypt_words[i].to_le_bytes());
+        }
         st.api_node_save = result;
     }
 
-    /// Return the result VA stored by the most recent walk_api_chain_v2 call.
+    /// Walk API chain v2 using State; stores return value (esi) in api_node_save.
+    pub fn walk_api_chain_v2(state: &Arc<Mutex<State>>, ebx_base: u32) {
+        use super::*;
+        let mut st = state.lock();
+        let h_process = st.process_info as usize
+            as windows_sys::Win32::Foundation::HANDLE;
+        let node_va = st.api_node_va;
+        let mut api_struct_local = st.api_struct;
+        let n = st.buf_api_decrypt.len() / 4;
+        let mut decrypt_words: Vec<u32> = st.buf_api_decrypt
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        drop(st);
+
+        let result = walk_api_chain_v2(
+            node_va, ebx_base,
+            &mut api_struct_local,
+            &mut decrypt_words,
+            &mut |addr: u32, buf: &mut [u8]| unsafe {
+                ReadProcessMemory(
+                    h_process, addr as *const _, buf.as_mut_ptr() as *mut _, buf.len(),
+                    std::ptr::null_mut(),
+                ) != 0
+            },
+        );
+
+        let mut st = state.lock();
+        st.api_struct = api_struct_local;
+        for i in 0..n {
+            st.buf_api_decrypt[i * 4..i * 4 + 4]
+                .copy_from_slice(&decrypt_words[i].to_le_bytes());
+        }
+        st.api_node_save = result;
+    }
+
+    /// Return the result VA stored by the most recent walk_api_chain_v* call.
     pub fn last_walk_result(state: &Arc<Mutex<State>>) -> u32 {
         state.lock().api_node_save
     }
@@ -376,15 +387,22 @@ use parking_lot::Mutex;
     /// Walk API chain v3 using State.
     pub fn walk_api_chain_v3(state: &Arc<Mutex<State>>, _kv: u32) {
         use super::*;
-        let h_process = state.lock().process_info as usize
+        let mut st = state.lock();
+        let h_process = st.process_info as usize
             as windows_sys::Win32::Foundation::HANDLE;
-        let node_va = state.lock().api_node_va;
-        let mut api_struct_local = state.lock().api_struct;
-        let mut dummy = vec![0u32; 64];
-        walk_api_chain_v3(
+        let node_va = st.api_node_va;
+        let mut api_struct_local = st.api_struct;
+        let n = st.buf_api_decrypt.len() / 4;
+        let mut decrypt_words: Vec<u32> = st.buf_api_decrypt
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        drop(st);
+
+        let result = walk_api_chain_v3(
             node_va,
             &mut api_struct_local,
-            &mut dummy,
+            &mut decrypt_words,
             &mut |addr: u32, buf: &mut [u8]| unsafe {
                 ReadProcessMemory(
                     h_process, addr as *const _, buf.as_mut_ptr() as *mut _, buf.len(),
@@ -392,7 +410,14 @@ use parking_lot::Mutex;
                 ) != 0
             },
         );
-        state.lock().api_struct = api_struct_local;
+
+        let mut st = state.lock();
+        st.api_struct = api_struct_local;
+        for i in 0..n {
+            st.buf_api_decrypt[i * 4..i * 4 + 4]
+                .copy_from_slice(&decrypt_words[i].to_le_bytes());
+        }
+        st.api_node_save = result;
     }
 
     /// Read non-standard PE sections from target process into file buffer.
@@ -405,7 +430,7 @@ use parking_lot::Mutex;
             };
             use crate::gui::set_status_text;
 
-            set_status_text(b"Reading sections (Your system may freeze for a while)\0".as_ptr());
+            set_status_text(c"Reading sections (Your system may freeze for a while)");
 
             {
                 let mut st = state.lock();
@@ -415,26 +440,23 @@ use parking_lot::Mutex;
 
             Sleep(1);
 
-            let (h_process, file_data, image_base, n, p_pe_hdr, p_section_hdrs, proc_loader_va) = {
+            let (h_process, image_base, n, pe_off, sec_off, proc_loader_va) = {
                 let st = state.lock();
                 (
                     st.process_info as usize as windows_sys::Win32::Foundation::HANDLE,
-                    st.lp_file_data,
                     st.image_base,
                     st.num_sections as usize,
-                    st.p_pe_hdr,
-                    st.p_section_hdrs,
+                    st.pe_hdr_off as usize,
+                    st.section_hdrs_off as usize,
                     st.proc_loader_va,
                 )
             };
 
+            let mut st = state.lock();
             // Process sections 0..n-2 (skip last section = .sdat)
             for i in 0..n.saturating_sub(1) {
-                let sec = p_section_hdrs.add(i * 0x28);
-                let d = std::slice::from_raw_parts(sec, 0x28);
-
-                // Skip .rdata ('.rda'), .idata ('.ida'), .rsrc ('.rsr') by first 4 bytes of name
-                let name4 = u32::from_le_bytes(d[0..4].try_into().unwrap());
+                let sec = sec_off + i * 0x28;
+                let name4 = u32::from_le_bytes(st.lp_file_data[sec..sec + 4].try_into().unwrap());
                 if name4 == u32::from_le_bytes(*b".rda")
                     || name4 == u32::from_le_bytes(*b".ida")
                     || name4 == u32::from_le_bytes(*b".rsr")
@@ -442,15 +464,15 @@ use parking_lot::Mutex;
                     continue;
                 }
 
-                let raw_ptr = u32::from_le_bytes(d[0x14..0x18].try_into().unwrap());
+                let raw_ptr = u32::from_le_bytes(st.lp_file_data[sec + 0x14..sec + 0x18].try_into().unwrap());
                 if raw_ptr == 0 {
                     continue;
                 }
 
-                let va   = u32::from_le_bytes(d[0x0C..0x10].try_into().unwrap());
-                let size = u32::from_le_bytes(d[0x10..0x14].try_into().unwrap());
+                let va   = u32::from_le_bytes(st.lp_file_data[sec + 0x0C..sec + 0x10].try_into().unwrap());
+                let size = u32::from_le_bytes(st.lp_file_data[sec + 0x10..sec + 0x14].try_into().unwrap());
                 let proc_va = va.wrapping_add(image_base);
-                let dst = file_data.add(raw_ptr as usize);
+                let dst = st.lp_file_data[raw_ptr as usize..].as_mut_ptr();
 
                 ReadProcessMemory(
                     h_process,
@@ -461,24 +483,17 @@ use parking_lot::Mutex;
                 );
             }
 
-            // Rewrite OptionalHeader.AddressOfEntryPoint (pPEHdr + 0x28)
+            // Rewrite OptionalHeader.AddressOfEntryPoint (pe_off + 0x28)
             let new_ep = proc_loader_va.wrapping_sub(image_base);
-            *(p_pe_hdr.add(0x28) as *mut u32) = new_ep;
+            st.lp_file_data[pe_off + 0x28..pe_off + 0x2C].copy_from_slice(&new_ep.to_le_bytes());
 
             // Read stack hints from last section's raw data
-            // pPEHdr + (n-1)*0x28 + 0x10C = section[n-1].PointerToRawData  (since 0xF8+0x14=0x10C)
-            let last_sec = p_section_hdrs.add((n - 1) * 0x28);
-            let last_d = std::slice::from_raw_parts(last_sec, 0x28);
-            let last_raw = u32::from_le_bytes(last_d[0x14..0x18].try_into().unwrap());
-            let sec_data = file_data.add(last_raw as usize);
-            let stack_reserve = u32::from_le_bytes(
-                std::slice::from_raw_parts(sec_data.add(9), 4).try_into().unwrap(),
-            );
-            let stack_commit = u32::from_le_bytes(
-                std::slice::from_raw_parts(sec_data.add(0xD), 4).try_into().unwrap(),
-            );
-            *(p_pe_hdr.add(0x80) as *mut u32) = stack_reserve;
-            *(p_pe_hdr.add(0x84) as *mut u32) = stack_commit;
+            let last_sec = sec_off + (n - 1) * 0x28;
+            let last_raw = u32::from_le_bytes(st.lp_file_data[last_sec + 0x14..last_sec + 0x18].try_into().unwrap()) as usize;
+            let stack_reserve = u32::from_le_bytes(st.lp_file_data[last_raw + 9..last_raw + 13].try_into().unwrap());
+            let stack_commit  = u32::from_le_bytes(st.lp_file_data[last_raw + 0xD..last_raw + 0x11].try_into().unwrap());
+            st.lp_file_data[pe_off + 0x80..pe_off + 0x84].copy_from_slice(&stack_reserve.to_le_bytes());
+            st.lp_file_data[pe_off + 0x84..pe_off + 0x88].copy_from_slice(&stack_commit.to_le_bytes());
         }
     }
 
@@ -510,7 +525,7 @@ use parking_lot::Mutex;
 
             read_proc_sections(state);
 
-            set_status_text(b"Gathering information to rebuild...\0".as_ptr());
+            set_status_text(c"Gathering information to rebuild...");
 
             // Read 0x50000 bytes from safedisc_base+0x1000 into a local buffer
             let (h_process, sd_base) = {

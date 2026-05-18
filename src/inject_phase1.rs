@@ -22,30 +22,30 @@ fn r32s(s: &[u8], off: usize) -> u32 {
     u32::from_le_bytes(s[off..off + 4].try_into().unwrap())
 }
 
-// Convert api_entry_va (VA in target) to file pointer in our buffer.
-// Mirrors pe_scan.asm rva_to_fileofs.
-unsafe fn rva_to_fileofs(state: &Arc<Mutex<State>>) -> *mut u8 {
+// Resolve api_entry_va (VA in target) to a file offset inside lp_file_data.
+// Mirrors pe_scan.asm rva_to_fileofs.  Returns 0 if no section matched.
+fn rva_to_fileofs(state: &Arc<Mutex<State>>) -> usize {
     let st = state.lock();
     let api_va = st.api_entry_va;
     let image_base = st.image_base;
-    let p_sec = st.p_section_hdrs;
+    let sec_off = st.section_hdrs_off as usize;
     let n = st.num_sections as usize;
-    let lp_file = st.lp_file_data;
-    drop(st);
 
     let rva = api_va.wrapping_sub(image_base);
     for i in 0..n {
+        let p = sec_off + i * 0x28;
+        let va  = u32::from_le_bytes(st.lp_file_data[p + 0x0C..p + 0x10].try_into().unwrap());
+        let sz  = u32::from_le_bytes(st.lp_file_data[p + 0x10..p + 0x14].try_into().unwrap());
+        let raw = u32::from_le_bytes(st.lp_file_data[p + 0x14..p + 0x18].try_into().unwrap());
         // Asm reads section[i]+0x34 (past std 0x28 hdr -- lands in next section).
-        // Use raw ptr to avoid slice bounds; skip for last section.
-        let p = p_sec.add(i * 0x28);
-        let va  = *(p.add(0x0C) as *const u32);
-        let sz  = *(p.add(0x10) as *const u32);
-        let raw = *(p.add(0x14) as *const u32);
-        let ext = if i + 1 < n { *(p.add(0x34) as *const u32) } else { 0 };
+        // Skip for last section (no following section).
+        let ext = if i + 1 < n {
+            u32::from_le_bytes(st.lp_file_data[p + 0x34..p + 0x38].try_into().unwrap())
+        } else { 0 };
         if rva > va.wrapping_add(sz) || rva < va || ext == rva { continue; }
-        return lp_file.add((rva.wrapping_sub(va).wrapping_add(raw)) as usize);
+        return (rva.wrapping_sub(va).wrapping_add(raw)) as usize;
     }
-    lp_file // fallback
+    0
 }
 
 // Spawn fresh target process and install EP breakpoint for API extraction.
@@ -121,9 +121,21 @@ unsafe fn wait_eip_1ms(state: &Arc<Mutex<State>>, target: u32) -> bool {
 }
 
 // Read RPM(process, va, &dst, len).
+//
+// SAFETY: `dst` must point to at least `len` writable bytes.
 unsafe fn rpm(state: &Arc<Mutex<State>>, va: u32, dst: *mut u8, len: usize) {
     let h = state.lock().process_info as usize as HANDLE;
     ReadProcessMemory(h, va as *const _, dst as *mut _, len, std::ptr::null_mut());
+}
+
+// Read RPM directly into lp_file_data[file_off..file_off+len].
+fn rpm_into_file(state: &Arc<Mutex<State>>, va: u32, file_off: usize, len: usize) {
+    let mut st = state.lock();
+    let h = st.process_info as usize as HANDLE;
+    let dst = st.lp_file_data[file_off..file_off + len].as_mut_ptr();
+    unsafe {
+        ReadProcessMemory(h, va as *const _, dst as *mut _, len, std::ptr::null_mut());
+    }
 }
 
 // Write WPM(process, va, src, len).
@@ -189,8 +201,8 @@ unsafe fn gai_api_read_loop(state: &Arc<Mutex<State>>) -> bool {
         ctx.ContextFlags = CONTEXT_FLAGS;
         if GetThreadContext(h, &mut ctx) == 0 {
             // err_decrypt_api
-            let _ = MessageBoxA(0, b"Unable to decrypt API stuff!\0".as_ptr(),
-                b"Safedisc 2 Cleaner\0".as_ptr(), MB_OK);
+            let _ = MessageBoxA(0, c"Unable to decrypt API stuff!".as_ptr() as *const u8,
+                c"Safedisc 2 Cleaner".as_ptr() as *const u8, MB_OK);
             crate::inject::cleanup_and_reset(state);
             return false;
         }
@@ -215,10 +227,10 @@ unsafe fn gai_api_read_loop(state: &Arc<Mutex<State>>) -> bool {
         }
 
         // Read decrypted API entry into file buffer
-        let file_ptr = rva_to_fileofs(state);
+        let file_off = rva_to_fileofs(state);
         let entry_size = state.lock().api_entry_size;
         let entry_va = state.lock().api_entry_va;
-        rpm(state, entry_va, file_ptr, entry_size as usize);
+        rpm_into_file(state, entry_va, file_off, entry_size as usize);
 
         // Write 7-byte restore stub at api_entry_va
         wpm_patch(state, entry_va, L_0040F3D1_OFF, 7);
@@ -651,18 +663,20 @@ unsafe fn gai_chain_final(state: &Arc<Mutex<State>>) -> bool {
 
     if done_match {
         // gai_all_done path: check magic at file_ptr and patch
-        let file_ptr = rva_to_fileofs(state);
-        let magic = u32::from_le_bytes(std::slice::from_raw_parts(file_ptr, 4).try_into().unwrap());
+        let file_off = rva_to_fileofs(state);
+        let mut st = state.lock();
+        let magic = u32::from_le_bytes(st.lp_file_data[file_off..file_off + 4].try_into().unwrap());
         if magic == 0x774D3845 {
             let src = &crate::data::SHELLCODE_DATA[L_0040B000_OFF..L_0040B000_OFF + 0x290];
-            std::ptr::copy_nonoverlapping(src.as_ptr(), file_ptr, 0x290);
+            st.lp_file_data[file_off..file_off + 0x290].copy_from_slice(src);
         } else if magic == 0x9A501349 {
             let src = &crate::data::SHELLCODE_DATA[L_0040B290_OFF..L_0040B290_OFF + 0xF10];
-            std::ptr::copy_nonoverlapping(src.as_ptr(), file_ptr, 0xF10);
+            st.lp_file_data[file_off..file_off + 0xF10].copy_from_slice(src);
         } else {
+            drop(st);
             MessageBoxA(crate::gui::get_h_wnd_main(),
-                b"Unable to decrypt this piece of API stuff.\n\nDecrypting & rebuilding will continue,\nbut there might be some malfunctions in the unwrapped file.\0".as_ptr(),
-                b"Safedisc 2 Cleaner\0".as_ptr(), MB_OK);
+                c"Unable to decrypt this piece of API stuff.\n\nDecrypting & rebuilding will continue,\nbut there might be some malfunctions in the unwrapped file.".as_ptr() as *const u8,
+                c"Safedisc 2 Cleaner".as_ptr() as *const u8, MB_OK);
         }
         // Advance L_0041055E_idx
         let mut st = state.lock();
@@ -696,7 +710,7 @@ unsafe fn gai_chain_final(state: &Arc<Mutex<State>>) -> bool {
 /// Mirrors gather_api_info in inject_phase1.asm.
 pub fn gather_api_info(state: &Arc<Mutex<State>>) {
     unsafe {
-        set_status_text(b"Gathering information...\0".as_ptr());
+        set_status_text(c"Gathering information...");
 
         // Phase 1: Walk the original chain to collect node data
         {
@@ -728,15 +742,15 @@ pub fn gather_api_info(state: &Arc<Mutex<State>>) {
                 crate::pe_scan::xor_decrypt_struct(&mut st.api_struct);
             }
 
-            // First iteration only: save chain seed data
+            // First iteration only: save raw 0x80 bytes of decrypted api_struct
+            // into buf_chain_node1 / node2 / data (asm: pusha; mov ecx,80h; rep movsb).
+            // Buffer layout: node1 (44) + node2 (36) + data (>=48) = 128 bytes.
             if !first_done {
                 let mut st = state.lock();
-                let api_s_next   = r32s(&st.api_struct, 0x08);
-                let api_va_val   = r32s(&st.api_struct, 0x34);
-                let api_sz       = r32s(&st.api_struct, 0x58);
-                st.buf_chain_node1[0..4].copy_from_slice(&api_s_next.to_le_bytes());
-                st.buf_chain_node2[0..4].copy_from_slice(&api_va_val.to_le_bytes());
-                st.buf_chain_data[0..4].copy_from_slice(&api_sz.to_le_bytes());
+                let src: [u8; 0x80] = st.api_struct[..0x80].try_into().unwrap();
+                st.buf_chain_node1[..44].copy_from_slice(&src[0..44]);
+                st.buf_chain_node2[..36].copy_from_slice(&src[44..80]);
+                st.buf_chain_data[..48].copy_from_slice(&src[80..128]);
                 first_done = true;
             }
 
@@ -755,10 +769,14 @@ pub fn gather_api_info(state: &Arc<Mutex<State>>) {
                 drop(st);
             }
 
-            // Convert VA to file ptr and filter stubs
-            let file_ptr = rva_to_fileofs(state);
-            let opw = u16::from_le_bytes([*file_ptr, *file_ptr.add(1)]);
-            let opb = *file_ptr;
+            // Convert VA to file offset and inspect first 2 bytes to filter stubs.
+            let file_off = rva_to_fileofs(state);
+            let (opb, opw) = {
+                let st = state.lock();
+                let b0 = st.lp_file_data[file_off];
+                let b1 = st.lp_file_data[file_off + 1];
+                (b0, u16::from_le_bytes([b0, b1]))
+            };
             let is_stub = matches!(opw, 0xB850 | 0xBB53 | 0xB951 | 0xBA52)
                           || opb == 0xE9 || opb == 0x68;
 
@@ -801,15 +819,51 @@ pub fn gather_api_info(state: &Arc<Mutex<State>>) {
             let entry_va = state.lock().api_entry_va;
             patches_write_u32(state, L_0040F3E8_OFF, entry_va);
             // Stamp api_count into pPEHdr-4
-            let p_pe = state.lock().p_pe_hdr;
-            *(p_pe.sub(4) as *mut u32) = api_count_val.wrapping_add(0xAD2D0000);
+            let mut st = state.lock();
+            let pe_off = st.pe_hdr_off as usize;
+            let val = api_count_val.wrapping_add(0xAD2D0000);
+            st.lp_file_data[pe_off - 4..pe_off].copy_from_slice(&val.to_le_bytes());
         }
 
-        set_status_text(b"Decrypting API stuff...\0".as_ptr());
+        set_status_text(c"Decrypting API stuff...");
         state.lock().api_proc_idx = 1;
         state.lock().l_0041054a = 0;
 
-        // Phase 2: For each non-stub entry, spawn fresh process and decrypt
+        // gai_done branch: if first detected non-stub entry was index 1 (the
+        // very first chain node) the suspended target already has it decrypted
+        // -- patch ep with the 7-byte stub, bump L_0041055E, and warn.  Else
+        // install initial BPs at sd+sd_off1/sd_off2/proc_ep and decrypt the
+        // first entry in the existing process before spawning new procs.
+        let (warn_path, sd_off1_va, sd_off2_va, proc_ep_va) = {
+            let st = state.lock();
+            let warn = st.buf_dec_ptrs.get(0).copied().unwrap_or(0) == 1;
+            (warn,
+             st.safedisc_base.wrapping_add(st.proc_sd_off1),
+             st.safedisc_base.wrapping_add(st.proc_sd_off2),
+             st.proc_ep_va)
+        };
+
+        if warn_path {
+            wpm_patch(state, proc_ep_va, L_0040F3D1_OFF, 7);
+            {
+                let mut st = state.lock();
+                st.dw_198F0 = st.dw_198F0.wrapping_add(4);
+            }
+            MessageBoxA(crate::gui::get_h_wnd_main(),
+                c"Unable to decrypt this piece of API stuff.\n\nDecrypting & rebuilding will continue,\nbut there might be some malfunctions in the unwrapped file.".as_ptr() as *const u8,
+                c"Safedisc 2 Cleaner".as_ptr() as *const u8, MB_OK);
+        } else {
+            wpm_patch(state, sd_off1_va, L_0040F3CF_OFF, 2);
+            wpm_patch(state, sd_off2_va, L_0040F3CC_OFF, 2);
+            wpm_patch(state, proc_ep_va, L_0040F3E2_OFF, 0xD);
+            if !gai_api_read_loop(state) { return; }
+            let mut st = state.lock();
+            st.api_proc_idx = st.api_proc_idx.wrapping_add(1);
+            st.l_0041054a = 0;
+        }
+
+        // Phase 2: spawn fresh process per remaining entry, then decrypt via
+        // gai_chain_final (which walks chain + installs BPs + reads decrypted entry).
         loop {
             let (next_va, proc_sd_off1) = {
                 let st = state.lock();
@@ -828,7 +882,6 @@ pub fn gather_api_info(state: &Arc<Mutex<State>>) {
             };
             if !ok { return; }
 
-            // gai_chain_final: walk chain to find target entry and decrypt it
             if !gai_chain_final(state) { return; }
 
             {
@@ -846,7 +899,7 @@ pub fn gather_api_info(state: &Arc<Mutex<State>>) {
 /// Mirrors decrypt_api_entries in inject_phase1.asm.
 pub fn decrypt_api_entries(state: &Arc<Mutex<State>>) {
     unsafe {
-        set_status_text(b"Decrypting API stuff...\0".as_ptr());
+        set_status_text(c"Decrypting API stuff...");
 
         // Install CF stub at sd_off1
         let sd_off1_va = {
@@ -857,21 +910,21 @@ pub fn decrypt_api_entries(state: &Arc<Mutex<State>>) {
 
         // Reset pPEHdr-4 counter to 0
         {
-            let p_pe = state.lock().p_pe_hdr;
-            *(p_pe.sub(4) as *mut u16) = 0;
+            let mut st = state.lock();
+            let pe_off = st.pe_hdr_off as usize;
+            st.lp_file_data[pe_off - 4..pe_off - 2].copy_from_slice(&0u16.to_le_bytes());
         }
 
         loop {
-            // Increment counter at pPEHdr-2
+            // Increment counter at pPEHdr-2; stamp 0xAD2B; bump pPEHdr-4 counter.
             {
-                let p_pe = state.lock().p_pe_hdr;
-                let v = u16::from_le_bytes([*(p_pe.sub(2)), *(p_pe.sub(1))]);
-                let new_v = v.wrapping_add(1);
-                *(p_pe.sub(2) as *mut u16) = new_v;
-                // Also set 0xAD2B at pPEHdr-2
-                *(p_pe.sub(2) as *mut u16) = 0xAD2B;
-                let count = u16::from_le_bytes([*(p_pe.sub(4)), *(p_pe.sub(3))]);
-                *(p_pe.sub(4) as *mut u16) = count.wrapping_add(1);
+                let mut st = state.lock();
+                let pe_off = st.pe_hdr_off as usize;
+                // Per asm: read+inc word at -2, then unconditionally overwrite with 0xAD2B.
+                st.lp_file_data[pe_off - 2..pe_off].copy_from_slice(&0xAD2Bu16.to_le_bytes());
+                let count = u16::from_le_bytes(st.lp_file_data[pe_off - 4..pe_off - 2].try_into().unwrap());
+                let new_count = count.wrapping_add(1);
+                st.lp_file_data[pe_off - 4..pe_off - 2].copy_from_slice(&new_count.to_le_bytes());
             }
 
             let (node_va, image_base) = {
@@ -971,7 +1024,7 @@ pub fn inject_sd202_exe(state: &Arc<Mutex<State>>) {
             let mut st = state.lock();
             let base = st.ctx_eax;
             st.safedisc_base = base;
-            set_status_text(b"Waiting for user intervention to finish...\0".as_ptr());
+            set_status_text(c"Waiting for user intervention to finish...");
             write_proc_st(&st, bp1, &st.patches[L_0040F3EE_OFF..L_0040F3EE_OFF + 2]);
             st.cur_bp_va = base;
             base
@@ -1039,7 +1092,7 @@ pub fn inject_sd205_exe(state: &Arc<Mutex<State>>) {
             let mut st = state.lock();
             let keys = st.ctx_eax;
             st.safedisc_keys_va = keys;
-            set_status_text(b"Creating keys...\0".as_ptr());
+            set_status_text(c"Creating keys...");
 
             // Patch L_0040F411 with keys + 0x2D680
             let f411_val = keys.wrapping_add(0x2D680);
@@ -1096,7 +1149,7 @@ pub fn inject_sd205_exe(state: &Arc<Mutex<State>>) {
 
             // Restore BP3 with 2-byte stub
             write_proc_st(&st, bp3, &st.patches[L_0040F402_OFF..L_0040F402_OFF + 2]);
-            set_status_text(b"Decrypting code & data...\0".as_ptr());
+            set_status_text(c"Decrypting code & data...");
         }
 
         // Wait for proc_ep_va (decryption done)
@@ -1107,7 +1160,7 @@ pub fn inject_sd205_exe(state: &Arc<Mutex<State>>) {
 
         // read_proc_sections + gather info
         crate::pe_scan::win::read_proc_sections(state);
-        set_status_text(b"Gathering information to rebuild...\0".as_ptr());
+        set_status_text(c"Gathering information to rebuild...");
 
         // Find kernel/user32 import section and extract buf_proc_mem, buf_key_data
         // Then read api_node_va and decide rebuild path
@@ -1140,21 +1193,23 @@ pub fn inject_sd205_exe(state: &Arc<Mutex<State>>) {
         }
 
         // API decryption loop (mirrors sd205_api_next)
-        set_status_text(b"Decrypting API stuff...\0".as_ptr());
+        set_status_text(c"Decrypting API stuff...");
         {
             let sd_off_va = state.lock().safedisc_base.wrapping_add(0x2A059);
             wpm_patch(state, sd_off_va, L_0040F3CF_OFF, 2);
 
-            let p_pe = state.lock().p_pe_hdr;
-            *(p_pe.sub(4) as *mut u16) = 0;
+            let mut st = state.lock();
+            let pe_off = st.pe_hdr_off as usize;
+            st.lp_file_data[pe_off - 4..pe_off - 2].copy_from_slice(&0u16.to_le_bytes());
         }
 
         loop {
             {
-                let p_pe = state.lock().p_pe_hdr;
-                let v = u16::from_le_bytes([*(p_pe.sub(4)), *(p_pe.sub(3))]);
-                *(p_pe.sub(4) as *mut u16) = v.wrapping_add(1);
-                *(p_pe.sub(2) as *mut u16) = 0xAD2B;
+                let mut st = state.lock();
+                let pe_off = st.pe_hdr_off as usize;
+                let v = u16::from_le_bytes(st.lp_file_data[pe_off - 4..pe_off - 2].try_into().unwrap());
+                st.lp_file_data[pe_off - 4..pe_off - 2].copy_from_slice(&v.wrapping_add(1).to_le_bytes());
+                st.lp_file_data[pe_off - 2..pe_off].copy_from_slice(&0xAD2Bu16.to_le_bytes());
             }
 
             let (node_va, image_base) = {
@@ -1213,8 +1268,8 @@ pub fn inject_sd205_exe(state: &Arc<Mutex<State>>) {
                 wpm_patch(state, proc_ep, L_0040F3CC_OFF, 2);
                 redirect_eip(state, proc_ep);
                 MessageBoxA(crate::gui::get_h_wnd_main(),
-                    b"Unable to decrypt this piece of API stuff.\n\nDecrypting & rebuilding will continue,\nbut there might be some malfunctions in the unwrapped file.\0".as_ptr(),
-                    b"Safedisc 2 Cleaner\0".as_ptr(), MB_OK);
+                    c"Unable to decrypt this piece of API stuff.\n\nDecrypting & rebuilding will continue,\nbut there might be some malfunctions in the unwrapped file.".as_ptr() as *const u8,
+                    c"Safedisc 2 Cleaner".as_ptr() as *const u8, MB_OK);
                 let next = state.lock().next_api_va;
                 if next == 0 { break; }
                 state.lock().api_node_va = next;
@@ -1268,9 +1323,9 @@ pub fn inject_sd205_exe(state: &Arc<Mutex<State>>) {
             }
 
             // sd205_xor3: read decrypted API into file buffer
-            let file_ptr = rva_to_fileofs(state);
+            let file_off = rva_to_fileofs(state);
             let ent_sz = state.lock().api_entry_size;
-            rpm(state, api_entry_va_now, file_ptr, ent_sz as usize);
+            rpm_into_file(state, api_entry_va_now, file_off, ent_sz as usize);
 
             let next = state.lock().next_api_va;
             if next == 0 { break; }
@@ -1301,18 +1356,22 @@ pub fn inject_sd202_dll(state: &Arc<Mutex<State>>) {
     unsafe {
         use windows_sys::Win32::System::Memory::{HeapAlloc, HeapCreate, HEAP_NONE};
 
-        set_status_text(b"Loading & decrypting...\0".as_ptr());
+        set_status_text(c"Loading & decrypting...");
 
-        let (p_pe, p_sec, n, lp_fd, file_sz, image_base) = {
+        let (sec_off, n, file_sz, image_base) = {
             let st = state.lock();
-            (st.p_pe_hdr, st.p_section_hdrs, st.num_sections as usize,
-             st.lp_file_data, st.file_size, st.image_base)
+            (st.section_hdrs_off as usize, st.num_sections as usize,
+             st.file_size, st.image_base)
         };
 
         // last section (n-1) fields
-        let last_sec = p_sec.add((n - 1) * 0x28);
-        let data_sec_rawoff = *(last_sec.add(0x14) as *const u32); // PointerToRawData
-        let dw_data_sec_e8  = *(last_sec.add(0x0C) as *const u32); // VirtualAddress
+        let (data_sec_rawoff, dw_data_sec_e8) = {
+            let st = state.lock();
+            let last_sec = sec_off + (n - 1) * 0x28;
+            let raw = u32::from_le_bytes(st.lp_file_data[last_sec + 0x14..last_sec + 0x18].try_into().unwrap());
+            let va  = u32::from_le_bytes(st.lp_file_data[last_sec + 0x0C..last_sec + 0x10].try_into().unwrap());
+            (raw, va)
+        };
 
         {
             let mut st = state.lock();
@@ -1321,19 +1380,23 @@ pub fn inject_sd202_dll(state: &Arc<Mutex<State>>) {
         }
 
         // Compute proc_loader_va from file data at data_sec_rawoff+0x27C
-        let ptr = lp_fd.add(data_sec_rawoff as usize + 0x27C);
-        let off = *(ptr as *const u32);
+        let off = {
+            let st = state.lock();
+            u32::from_le_bytes(st.lp_file_data[data_sec_rawoff as usize + 0x27C..data_sec_rawoff as usize + 0x280].try_into().unwrap())
+        };
         let loader_va = dw_data_sec_e8.wrapping_add(image_base)
             .wrapping_add(0x27C)
             .wrapping_add(4)
             .wrapping_add(off);
         state.lock().proc_loader_va = loader_va;
 
-        // Heap-copy the file
+        // Heap-copy the file (kept for dead-code parity with asm; load_via_library bails).
         let copy_size = file_sz;
         {
             let mut st = state.lock();
             st.copy_file_size = copy_size;
+            let src_copy = st.lp_file_data[..file_sz as usize].to_vec();
+            st.lp_file_copy = src_copy;
         }
         let h_heap = HeapCreate(HEAP_NONE, copy_size as usize, 0);
         if h_heap == 0 {
@@ -1341,23 +1404,19 @@ pub fn inject_sd202_dll(state: &Arc<Mutex<State>>) {
             return;
         }
         state.lock().h_heap = h_heap;
-        let lp_copy = HeapAlloc(h_heap, 0, copy_size as usize) as *mut u8;
-        if lp_copy.is_null() {
-            crate::inject::err_heap_alloc(state);
-            return;
-        }
-        state.lock().lp_file_copy = lp_copy;
-        std::ptr::copy_nonoverlapping(lp_fd, lp_copy, file_sz as usize);
 
         // Patch 6 bytes at data_sec_rawoff+0x273 from L_0040F40A/L_0040F40E
-        let patch_ptr = lp_fd.add(data_sec_rawoff as usize + 0x273);
         let (p40a, p40e) = {
             let st = state.lock();
             (u32::from_le_bytes(st.patches[L_0040F40A_OFF..L_0040F40A_OFF + 4].try_into().unwrap()),
              u16::from_le_bytes(st.patches[L_0040F40E_OFF..L_0040F40E_OFF + 2].try_into().unwrap()))
         };
-        *(patch_ptr as *mut u32) = p40a;
-        *(patch_ptr.add(4) as *mut u16) = p40e;
+        {
+            let mut st = state.lock();
+            let p = data_sec_rawoff as usize + 0x273;
+            st.lp_file_data[p..p + 4].copy_from_slice(&p40a.to_le_bytes());
+            st.lp_file_data[p + 4..p + 6].copy_from_slice(&p40e.to_le_bytes());
+        }
 
         // Asm next writes a 0xB-byte getip stub at data_sec_rawoff+0xF4B containing
         // the absolute address of `patch_lib_frame` (an in-tool trampoline).  That
@@ -1383,8 +1442,8 @@ pub fn inject_sd202_dll(state: &Arc<Mutex<State>>) {
 pub unsafe fn load_via_library(state: &Arc<Mutex<State>>) {
     MessageBoxA(
         crate::gui::get_h_wnd_main(),
-        b"SafeDisc DLL injection (LoadLibrary hook path) is not implemented in this build.\nUse the original tool for DLL files.\0".as_ptr(),
-        b"Safedisc 2 Cleaner\0".as_ptr(),
+        c"SafeDisc DLL injection (LoadLibrary hook path) is not implemented in this build.\nUse the original tool for DLL files.".as_ptr() as *const u8,
+        c"Safedisc 2 Cleaner".as_ptr() as *const u8,
         MB_OK,
     );
     crate::inject::cleanup_and_reset(state);

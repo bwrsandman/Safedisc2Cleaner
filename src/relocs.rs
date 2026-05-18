@@ -1173,227 +1173,241 @@ pub mod win {
 use parking_lot::Mutex;
     use crate::state::State;
 
-    // Helper: get (section_hdrs_slice, file_data_ptr, file_size, pe_dir_size, buf_proc_mem_dw0)
-    // without holding the lock across the call to the pure function.
+    // Helper: get scalars + cloned section header slice + api export table.
     macro_rules! extract_v1 {
         ($st:expr) => {{
             let n = $st.num_sections as usize;
-            let sec_bytes = n * 0x28;
-            let sec_slice: Vec<u8> =
-                std::slice::from_raw_parts($st.p_section_hdrs, sec_bytes).to_vec();
+            let so = $st.section_hdrs_off as usize;
+            let sec_slice: Vec<u8> = $st.lp_file_data[so..so + n * 0x28].to_vec();
             let pe_dir = $st.pe_dir_size;
             let dw0 = u32::from_le_bytes($st.buf_proc_mem[0..4].try_into().unwrap());
             let api_exp: Vec<u32> = $st.buf_api_export.chunks_exact(4)
                 .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
                 .collect();
-            (sec_slice, $st.lp_file_data, $st.file_size as usize, pe_dir, dw0, api_exp)
+            (sec_slice, pe_dir, dw0, api_exp)
         }};
     }
 
     pub fn decrypt_imports_v1(state: &Arc<Mutex<State>>) {
-        unsafe {
-            let (sec, fdp, fsz, pe_dir, dw0, api_exp) = {
-                let st = state.lock();
-                extract_v1!(st)
-            };
-            let fd = std::slice::from_raw_parts_mut(fdp, fsz);
-            let (adj, fofs, sec_off, sec_sz, sec_raw, _key) =
-                super::decrypt_imports_v1(&sec, pe_dir, dw0, fd, &api_exp);
-            let mut st = state.lock();
-            st.import_base_adj  = adj;
-            st.pe_dir_size      = fofs;
-            st.import_sec_off   = sec_off;
-            st.import_sec_size  = sec_sz;
-            st.import_sec_va    = sec_raw;
-        }
+        let (sec, pe_dir, dw0, api_exp) = {
+            let st = state.lock();
+            extract_v1!(st)
+        };
+        let mut st = state.lock();
+        let fsz = st.file_size as usize;
+        let fd = &mut st.lp_file_data[..fsz];
+        let (adj, fofs, sec_off, sec_sz, sec_raw, _key) =
+            super::decrypt_imports_v1(&sec, pe_dir, dw0, fd, &api_exp);
+        st.import_base_adj  = adj;
+        st.pe_dir_size      = fofs;
+        st.import_sec_off   = sec_off;
+        st.import_sec_size  = sec_sz;
+        st.import_sec_va    = sec_raw;
     }
 
     pub fn decrypt_imports_v2(state: &Arc<Mutex<State>>) {
-        unsafe {
-            let (sec, fdp, fsz, pe_dir, dw0, api_exp) = {
-                let st = state.lock();
-                extract_v1!(st)
-            };
-            let fd = std::slice::from_raw_parts_mut(fdp, fsz);
-            let mut dll_ptrs = [0u32; 16];
-            let (adj, fofs, sec_off, sec_sz, sec_raw, _key) =
-                super::decrypt_imports_v2(&sec, pe_dir, dw0, fd, &api_exp, &mut dll_ptrs);
-            let mut st = state.lock();
-            st.import_base_adj  = adj;
-            st.pe_dir_size      = fofs;
-            st.import_sec_off   = sec_off;
-            st.import_sec_size  = sec_sz;
-            st.import_sec_va    = sec_raw;
-            st.import_dll_ptrs[..16].copy_from_slice(&dll_ptrs);
-        }
+        let (sec, pe_dir, dw0, api_exp) = {
+            let st = state.lock();
+            extract_v1!(st)
+        };
+        let mut dll_ptrs = [0u32; 16];
+        let mut st = state.lock();
+        let fsz = st.file_size as usize;
+        let fd = &mut st.lp_file_data[..fsz];
+        let (adj, fofs, sec_off, sec_sz, sec_raw, _key) =
+            super::decrypt_imports_v2(&sec, pe_dir, dw0, fd, &api_exp, &mut dll_ptrs);
+        st.import_base_adj  = adj;
+        st.pe_dir_size      = fofs;
+        st.import_sec_off   = sec_off;
+        st.import_sec_size  = sec_sz;
+        st.import_sec_va    = sec_raw;
+        st.import_dll_ptrs[..16].copy_from_slice(&dll_ptrs);
     }
 
     pub fn decrypt_imports_v3(state: &Arc<Mutex<State>>) {
-        unsafe {
-            let (sec, fdp, fsz, pe_dir, api_exp, proc_mem16) = {
-                let st = state.lock();
-                let n = st.num_sections as usize;
-                let sec_slice: Vec<u8> = std::slice::from_raw_parts(st.p_section_hdrs, n * 0x28).to_vec();
-                let api: Vec<u32> = st.buf_api_export.chunks_exact(4)
-                    .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
-                    .collect();
-                let pm: [u8; 16] = st.buf_proc_mem[..16].try_into().unwrap();
-                (sec_slice, st.lp_file_data, st.file_size as usize, st.pe_dir_size, api, pm)
-            };
-            let fd = std::slice::from_raw_parts_mut(fdp, fsz);
-            let mut dll_ptrs = [0u32; 16];
-            let (adj, fofs, sec_off, sec_sz, sec_raw) =
-                super::decrypt_imports_v3(&sec, pe_dir, &proc_mem16, fd, &api_exp, &mut dll_ptrs);
-            let mut st = state.lock();
-            st.import_base_adj  = adj;
-            st.pe_dir_size      = fofs;
-            st.import_sec_off   = sec_off;
-            st.import_sec_size  = sec_sz;
-            st.import_sec_va    = sec_raw;
-            st.import_dll_ptrs[..16].copy_from_slice(&dll_ptrs);
-        }
+        let (sec, pe_dir, api_exp, proc_mem16) = {
+            let st = state.lock();
+            let n = st.num_sections as usize;
+            let so = st.section_hdrs_off as usize;
+            let sec_slice: Vec<u8> = st.lp_file_data[so..so + n * 0x28].to_vec();
+            let api: Vec<u32> = st.buf_api_export.chunks_exact(4)
+                .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                .collect();
+            let pm: [u8; 16] = st.buf_proc_mem[..16].try_into().unwrap();
+            (sec_slice, st.pe_dir_size, api, pm)
+        };
+        let mut dll_ptrs = [0u32; 16];
+        let mut st = state.lock();
+        let fsz = st.file_size as usize;
+        let fd = &mut st.lp_file_data[..fsz];
+        let (adj, fofs, sec_off, sec_sz, sec_raw) =
+            super::decrypt_imports_v3(&sec, pe_dir, &proc_mem16, fd, &api_exp, &mut dll_ptrs);
+        st.import_base_adj  = adj;
+        st.pe_dir_size      = fofs;
+        st.import_sec_off   = sec_off;
+        st.import_sec_size  = sec_sz;
+        st.import_sec_va    = sec_raw;
+        st.import_dll_ptrs[..16].copy_from_slice(&dll_ptrs);
     }
 
     pub fn decrypt_imports_v4(state: &Arc<Mutex<State>>) {
-        unsafe {
-            let (sec, fdp, fsz, pe_dir, api_exp, proc_mem16) = {
-                let st = state.lock();
-                let n = st.num_sections as usize;
-                let sec_slice: Vec<u8> = std::slice::from_raw_parts(st.p_section_hdrs, n * 0x28).to_vec();
-                let api: Vec<u32> = st.buf_api_export.chunks_exact(4)
-                    .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
-                    .collect();
-                let pm: [u8; 16] = st.buf_proc_mem[..16].try_into().unwrap();
-                (sec_slice, st.lp_file_data, st.file_size as usize, st.pe_dir_size, api, pm)
-            };
-            let fd = std::slice::from_raw_parts_mut(fdp, fsz);
-            let mut dll_ptrs = [0u32; 16];
-            let (adj, fofs, sec_off, sec_sz, sec_raw) =
-                super::decrypt_imports_v4(&sec, pe_dir, &proc_mem16, fd, &api_exp, &mut dll_ptrs);
-            let mut st = state.lock();
-            st.import_base_adj  = adj;
-            st.pe_dir_size      = fofs;
-            st.import_sec_off   = sec_off;
-            st.import_sec_size  = sec_sz;
-            st.import_sec_va    = sec_raw;
-            st.import_dll_ptrs[..16].copy_from_slice(&dll_ptrs);
-        }
+        let (sec, pe_dir, api_exp, proc_mem16) = {
+            let st = state.lock();
+            let n = st.num_sections as usize;
+            let so = st.section_hdrs_off as usize;
+            let sec_slice: Vec<u8> = st.lp_file_data[so..so + n * 0x28].to_vec();
+            let api: Vec<u32> = st.buf_api_export.chunks_exact(4)
+                .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                .collect();
+            let pm: [u8; 16] = st.buf_proc_mem[..16].try_into().unwrap();
+            (sec_slice, st.pe_dir_size, api, pm)
+        };
+        let mut dll_ptrs = [0u32; 16];
+        let mut st = state.lock();
+        let fsz = st.file_size as usize;
+        let fd = &mut st.lp_file_data[..fsz];
+        let (adj, fofs, sec_off, sec_sz, sec_raw) =
+            super::decrypt_imports_v4(&sec, pe_dir, &proc_mem16, fd, &api_exp, &mut dll_ptrs);
+        st.import_base_adj  = adj;
+        st.pe_dir_size      = fofs;
+        st.import_sec_off   = sec_off;
+        st.import_sec_size  = sec_sz;
+        st.import_sec_va    = sec_raw;
+        st.import_dll_ptrs[..16].copy_from_slice(&dll_ptrs);
     }
 
     pub fn demangle_api(state: &Arc<Mutex<State>>) {
-        unsafe {
-            let (fdp, fsz, pe_dir_fofs, adj, dw0) = {
-                let st = state.lock();
-                let dw0 = u32::from_le_bytes(
-                    st.buf_proc_mem[0..4].try_into().unwrap());
-                (st.lp_file_data, st.file_size as usize, st.pe_dir_size,
-                 st.import_base_adj, dw0)
-            };
-            let fd = std::slice::from_raw_parts_mut(fdp, fsz);
-            let mut sort_tbl = state.lock().sort_index_tbl.clone();
-            let mut b4 = state.lock().buf_256b4;
-            let mut b8 = state.lock().buf_256b8;
-            let mut d4 = state.lock().buf_256d4;
-            let mut f0 = state.lock().buf_256f0;
-            let (base, count) = super::demangle_api(
-                fd, pe_dir_fofs, adj, dw0, &mut sort_tbl,
-                &mut b4, &mut b8, &mut d4, &mut f0);
+        let (pe_dir_fofs, adj, dw0, mut sort_tbl, mut b4, mut b8, mut d4, mut f0) = {
+            let st = state.lock();
+            let dw0 = u32::from_le_bytes(
+                st.buf_proc_mem[0..4].try_into().unwrap());
+            (st.pe_dir_size, st.import_base_adj, dw0,
+             st.sort_index_tbl.clone(),
+             st.buf_256b4, st.buf_256b8, st.buf_256d4, st.buf_256f0)
+        };
+        let (base, count) = {
             let mut st = state.lock();
-            st.sort_iat_base  = base;
-            st.sort_iat_count = count;
-            st.sort_index_tbl = sort_tbl;
-            st.buf_256b4 = b4;
-            st.buf_256b8 = b8;
-            st.buf_256d4 = d4;
-            st.buf_256f0 = f0;
-        }
+            let fsz = st.file_size as usize;
+            let fd = &mut st.lp_file_data[..fsz];
+            super::demangle_api(
+                fd, pe_dir_fofs, adj, dw0, &mut sort_tbl,
+                &mut b4, &mut b8, &mut d4, &mut f0)
+        };
+        let mut st = state.lock();
+        st.sort_iat_base  = base;
+        st.sort_iat_count = count;
+        st.sort_index_tbl = sort_tbl;
+        st.buf_256b4 = b4;
+        st.buf_256b8 = b8;
+        st.buf_256d4 = d4;
+        st.buf_256f0 = f0;
     }
 
     pub fn demangle_imports(state: &Arc<Mutex<State>>) {
-        unsafe {
-            let (fdp, fsz, adj, dll_ptrs, dw0) = {
-                let st = state.lock();
-                (st.lp_file_data, st.file_size as usize,
-                 st.import_base_adj, st.import_dll_ptrs,
-                 u32::from_le_bytes(st.buf_proc_mem[0..4].try_into().unwrap()))
-            };
-            let fd = std::slice::from_raw_parts_mut(fdp, fsz);
-            let mut sort_tbl = state.lock().sort_index_tbl.clone();
-            let mut lo = state.lock().import_lo_rvas;
-            let mut hi = state.lock().import_hi_rvas;
-            let (base, count) = super::demangle_imports(
-                fd, adj, &dll_ptrs, dw0, &mut sort_tbl, &mut lo, &mut hi);
+        let (adj, dll_ptrs, dw0, mut sort_tbl, mut lo, mut hi) = {
+            let st = state.lock();
+            (st.import_base_adj, st.import_dll_ptrs,
+             u32::from_le_bytes(st.buf_proc_mem[0..4].try_into().unwrap()),
+             st.sort_index_tbl.clone(),
+             st.import_lo_rvas, st.import_hi_rvas)
+        };
+        let (base, count) = {
             let mut st = state.lock();
-            st.sort_iat_base  = base;
-            st.sort_iat_count = count;
-            st.sort_index_tbl = sort_tbl;
-            st.import_lo_rvas = lo;
-            st.import_hi_rvas = hi;
-        }
+            let fsz = st.file_size as usize;
+            let fd = &mut st.lp_file_data[..fsz];
+            super::demangle_imports(
+                fd, adj, &dll_ptrs, dw0, &mut sort_tbl, &mut lo, &mut hi)
+        };
+        let mut st = state.lock();
+        st.sort_iat_base  = base;
+        st.sort_iat_count = count;
+        st.sort_index_tbl = sort_tbl;
+        st.import_lo_rvas = lo;
+        st.import_hi_rvas = hi;
     }
 
     pub fn fix_opcodes(state: &Arc<Mutex<State>>) {
-        unsafe {
-            let (pe_hdr_bytes, fdp, fsz, bs1, bs2, tiny1) = {
-                let st = state.lock();
-                let pe_slice: Vec<u8> = std::slice::from_raw_parts(st.p_pe_hdr, 0x200).to_vec();
-                let bs1 = st.buf_section1.clone();
-                let bs2 = st.buf_section2.clone();
-                let tiny1 = u32::from_le_bytes(
-                    st.buf_tiny1[0..4].try_into().unwrap());
-                (pe_slice, st.lp_file_data, st.file_size as usize, bs1, bs2, tiny1)
-            };
-            let fd = std::slice::from_raw_parts_mut(fdp, fsz);
-            super::fix_opcodes(&pe_hdr_bytes, fd, &bs1, &bs2, tiny1);
-        }
+        let (pe_hdr_bytes, bs1, bs2, tiny1) = {
+            let st = state.lock();
+            let pe_off = st.pe_hdr_off as usize;
+            let pe_slice: Vec<u8> = st.lp_file_data[pe_off..pe_off + 0x200].to_vec();
+            let bs1 = st.buf_section1.clone();
+            let bs2 = st.buf_section2.clone();
+            let tiny1 = u32::from_le_bytes(
+                st.buf_tiny1[0..4].try_into().unwrap());
+            (pe_slice, bs1, bs2, tiny1)
+        };
+        let mut st = state.lock();
+        let fsz = st.file_size as usize;
+        let fd = &mut st.lp_file_data[..fsz];
+        super::fix_opcodes(&pe_hdr_bytes, fd, &bs1, &bs2, tiny1);
     }
 
     pub fn fix_calls_v1(state: &Arc<Mutex<State>>) {
-        unsafe {
-            let (sec, n, fdp, fsz, image_base, dw0, b4, b8, d4, f0) = {
-                let st = state.lock();
-                let ns = st.num_sections as usize;
-                let sec: Vec<u8> = std::slice::from_raw_parts(
-                    st.p_section_hdrs, ns * 0x28).to_vec();
-                (sec, st.num_sections, st.lp_file_data, st.file_size as usize,
-                 st.image_base,
-                 u32::from_le_bytes(st.buf_proc_mem[0..4].try_into().unwrap()),
-                 st.buf_256b4, st.buf_256b8, st.buf_256d4, st.buf_256f0)
-            };
-            let fd = std::slice::from_raw_parts_mut(fdp, fsz);
-            super::fix_calls_v1(&sec, n, fd, image_base, dw0,
-                                &b4, &b8, &d4, &f0);
-        }
+        let (sec, n, image_base, dw0, b4, b8, d4, f0) = {
+            let st = state.lock();
+            let ns = st.num_sections as usize;
+            let so = st.section_hdrs_off as usize;
+            let sec: Vec<u8> = st.lp_file_data[so..so + ns * 0x28].to_vec();
+            (sec, st.num_sections, st.image_base,
+             u32::from_le_bytes(st.buf_proc_mem[0..4].try_into().unwrap()),
+             st.buf_256b4, st.buf_256b8, st.buf_256d4, st.buf_256f0)
+        };
+        let mut st = state.lock();
+        let fsz = st.file_size as usize;
+        let fd = &mut st.lp_file_data[..fsz];
+        super::fix_calls_v1(&sec, n, fd, image_base, dw0,
+                            &b4, &b8, &d4, &f0);
     }
 
     /// Allocate executable copy of buf_key_data on first call; reuse on subsequent calls.
     /// Used by fix_calls_v2..v5 to dispatch SafeDisc-supplied validation shellcode at
     /// offsets 0 and 0x115 of the captured buf_key_data blob.
-    static mut SD_VALIDATOR_BUF: *mut u8 = std::ptr::null_mut();
-    static mut SD_VALIDATOR_LEN: usize = 0;
+    use std::sync::Mutex as StdMutex;
+    use std::sync::OnceLock;
 
-    unsafe fn ensure_validator(buf_key_data: &[u8]) -> *mut u8 {
+    struct ValidatorBuf {
+        ptr: *mut u8,
+        len: usize,
+    }
+    // SAFETY: ValidatorBuf holds a VirtualAlloc'd RWX page; accessed only
+    // through the Mutex, no aliasing concerns.
+    unsafe impl Send for ValidatorBuf {}
+
+    static SD_VALIDATOR: OnceLock<StdMutex<ValidatorBuf>> = OnceLock::new();
+
+    fn ensure_validator(buf_key_data: &[u8]) -> *mut u8 {
         use windows_sys::Win32::System::Memory::{
             VirtualAlloc, MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE,
         };
-        if SD_VALIDATOR_BUF.is_null() || SD_VALIDATOR_LEN != buf_key_data.len() {
-            let p = VirtualAlloc(
-                std::ptr::null(),
-                buf_key_data.len(),
-                MEM_COMMIT | MEM_RESERVE,
-                PAGE_EXECUTE_READWRITE,
-            ) as *mut u8;
+        let cell = SD_VALIDATOR.get_or_init(|| {
+            StdMutex::new(ValidatorBuf { ptr: std::ptr::null_mut(), len: 0 })
+        });
+        let mut guard = cell.lock().unwrap();
+        if guard.ptr.is_null() || guard.len != buf_key_data.len() {
+            let p = unsafe {
+                VirtualAlloc(
+                    std::ptr::null(),
+                    buf_key_data.len(),
+                    MEM_COMMIT | MEM_RESERVE,
+                    PAGE_EXECUTE_READWRITE,
+                )
+            } as *mut u8;
             if p.is_null() {
                 return std::ptr::null_mut();
             }
-            std::ptr::copy_nonoverlapping(buf_key_data.as_ptr(), p, buf_key_data.len());
-            SD_VALIDATOR_BUF = p;
-            SD_VALIDATOR_LEN = buf_key_data.len();
+            unsafe {
+                std::ptr::copy_nonoverlapping(buf_key_data.as_ptr(), p, buf_key_data.len());
+            }
+            guard.ptr = p;
+            guard.len = buf_key_data.len();
         } else {
             // Refresh contents in case buf_key_data changed between unwrap runs.
-            std::ptr::copy_nonoverlapping(buf_key_data.as_ptr(), SD_VALIDATOR_BUF, buf_key_data.len());
+            unsafe {
+                std::ptr::copy_nonoverlapping(buf_key_data.as_ptr(), guard.ptr, buf_key_data.len());
+            }
         }
-        SD_VALIDATOR_BUF
+        guard.ptr
     }
 
     /// Inline-asm call into the SafeDisc validator shellcode.  Sets EAX=val and
@@ -1433,58 +1447,61 @@ use parking_lot::Mutex;
     macro_rules! fix_calls_win {
         ($name:ident, $inner:ident) => {
             pub fn $name(state: &Arc<Mutex<State>>) {
+                let (sec, n, image_base, dw_imp_misc, sd_data_rva,
+                     dw0, buf_imp_rvas, lo, hi, buf_key_data) = {
+                    let st = state.lock();
+                    let ns = st.num_sections as usize;
+                    let so = st.section_hdrs_off as usize;
+                    let sec: Vec<u8> = st.lp_file_data[so..so + ns * 0x28].to_vec();
+                    let dw0 = u32::from_le_bytes(
+                        st.buf_proc_mem[0..4].try_into().unwrap());
+                    let bkd: Vec<u8> = st.buf_key_data.to_vec();
+                    (sec, st.num_sections, st.image_base,
+                     st.dw_import_misc, st.sd_data_rva, dw0,
+                     st.buf_import_rvas, st.import_lo_rvas,
+                     st.import_hi_rvas, bkd)
+                };
+                let exec_buf = ensure_validator(&buf_key_data) as *const u8;
+                crate::log::hex("fix_calls: exec_buf", exec_buf as u32);
+                crate::log::bytes("fix_calls: buf_key_data first 16",
+                    &buf_key_data[..16.min(buf_key_data.len())]);
                 unsafe {
-                    let (sec, n, fdp, fsz, image_base, dw_imp_misc, sd_data_rva,
-                         dw0, buf_imp_rvas, lo, hi, buf_key_data) = {
-                        let st = state.lock();
-                        let ns = st.num_sections as usize;
-                        let sec: Vec<u8> = std::slice::from_raw_parts(
-                            st.p_section_hdrs, ns * 0x28).to_vec();
-                        let dw0 = u32::from_le_bytes(
-                            st.buf_proc_mem[0..4].try_into().unwrap());
-                        let bkd: Vec<u8> = st.buf_key_data.to_vec();
-                        (sec, st.num_sections, st.lp_file_data,
-                         st.file_size as usize, st.image_base,
-                         st.dw_import_misc, st.sd_data_rva, dw0,
-                         st.buf_import_rvas, st.import_lo_rvas,
-                         st.import_hi_rvas, bkd)
-                    };
-                    let fd = std::slice::from_raw_parts_mut(fdp, fsz);
-                    let exec_buf = ensure_validator(&buf_key_data) as *const u8;
-                    crate::log::hex("fix_calls: exec_buf", exec_buf as u32);
-                    crate::log::bytes("fix_calls: buf_key_data first 16",
-                        &buf_key_data[..16.min(buf_key_data.len())]);
                     crate::log::bytes("fix_calls: shellcode at +0",
                         std::slice::from_raw_parts(exec_buf, 32.min(buf_key_data.len())));
                     crate::log::bytes("fix_calls: shellcode at +0x115",
                         std::slice::from_raw_parts(exec_buf.add(0x115),
                             32.min(buf_key_data.len().saturating_sub(0x115))));
+                }
 
-                    // Probe shellcode with a few offsets, log results.
-                    let r0 = sd_validate_ff15(exec_buf, 0);
-                    let r1 = sd_validate_ff15(exec_buf, 1);
-                    let r2 = sd_validate_ff15(exec_buf, 0x100);
-                    crate::log::msg(&format!(
-                        "fix_calls: validator probe offset=0,1,0x100 -> {},{},{}",
-                        r0 as u32, r1 as u32, r2 as u32));
+                // Probe shellcode with a few offsets, log results.
+                let r0 = unsafe { sd_validate_ff15(exec_buf, 0) };
+                let r1 = unsafe { sd_validate_ff15(exec_buf, 1) };
+                let r2 = unsafe { sd_validate_ff15(exec_buf, 0x100) };
+                crate::log::msg(&format!(
+                    "fix_calls: validator probe offset=0,1,0x100 -> {},{},{}",
+                    r0 as u32, r1 as u32, r2 as u32));
 
-                    let mut seen_ff15 = 0u32;
-                    let mut accepted = 0u32;
+                let mut seen_ff15 = 0u32;
+                let mut accepted = 0u32;
+                {
+                    let mut st = state.lock();
+                    let fsz = st.file_size as usize;
+                    let fd = &mut st.lp_file_data[..fsz];
                     super::fix_calls_redirect_inner(
                         &sec, n, fd, image_base,
                         dw_imp_misc, sd_data_rva, dw0,
                         &buf_imp_rvas, &lo, &hi,
                         |offset| {
                             seen_ff15 += 1;
-                            let ok = sd_validate_ff15(exec_buf, offset);
+                            let ok = unsafe { sd_validate_ff15(exec_buf, offset) };
                             if ok { accepted += 1; }
                             ok
                         },
                     );
-                    crate::log::msg(&format!(
-                        "fix_calls: seen={} accepted={}", seen_ff15, accepted));
-                    let _ = stringify!($inner);
                 }
+                crate::log::msg(&format!(
+                    "fix_calls: seen={} accepted={}", seen_ff15, accepted));
+                let _ = stringify!($inner);
             }
         };
     }
