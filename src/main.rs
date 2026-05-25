@@ -31,12 +31,15 @@ mod patches_fn;
 mod proc_ctrl;
 #[cfg(windows)]
 mod state;
+#[cfg(windows)]
+mod panda;
 
 #[cfg(windows)]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     log::open();
     install_panic_hook();
+    panda::mark(panda::Tag::CleanerStart);
 
     // CLI: first non-flag arg = target path.  Flags are dump toggles.
     let mut target: Option<String> = None;
@@ -46,6 +49,10 @@ fn main() {
             "--dump-decryptor" => dump::set_flag_dump_decryptor(true),
             "--dump-text"      => dump::set_flag_dump_text(true),
             "--trace-eip"      => dump::set_flag_trace_eip(true),
+            "--trace-cipher"   => dump::set_flag_trace_cipher(true),
+            "--trace-vfs"      => dump::set_flag_trace_vfs(true),
+            "--trace-leaf"     => dump::set_flag_trace_leaf(true),
+            "--taint-window"   => dump::set_flag_taint_window(true),
             s if s.starts_with("--") => {
                 eprintln!("unknown flag: {s}");
             }
@@ -55,11 +62,13 @@ fn main() {
         }
     }
 
+    panda::mark(panda::Tag::ArgsParsed);
     if let Some(path) = target {
         headless_run(&path);
     } else {
         gui::run();
     }
+    panda::mark(panda::Tag::CleanerExit);
 }
 
 #[cfg(windows)]

@@ -1,0 +1,30 @@
+# PANDA replay environment for safedisc2cleaner cipher analysis.
+#
+# Uses the existing project disk images at the project root:
+#   winxp.img    -- raw 4 GB XP install (boot disk)
+#   shared.img   -- raw 512 MB FAT transfer disk
+#   bw.iso       -- Black & White CD image
+#
+# Usage:
+#   docker compose up -d
+#   docker compose exec panda /work/build/panda_plugin/scripts/panda_record.sh
+#   # in another terminal, VNC to localhost:5900 to drive the guest
+#   # QMP scripts talk to localhost:4444
+#
+# Note: PANDA record/replay requires TCG emulation -- KVM is NOT used.
+# Expect ~5-10x slowdown vs. KVM (emu.sh).
+
+services:
+  panda:
+    image: pandare/panda:latest
+    container_name: safedisc_panda
+    working_dir: /work
+    volumes:
+      - ../../:/work
+    ports:
+      - "5900:5900"   # VNC: connect any VNC client to localhost:5900
+      - "4444:4444"   # QMP: scripts talk JSON-RPC here
+    # Keep the container alive; start panda via the scripts in /work/build/panda_plugin/scripts.
+    command: ["sleep", "infinity"]
+    stdin_open: true
+    tty: true

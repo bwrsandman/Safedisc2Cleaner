@@ -31,6 +31,10 @@ pub const IDC_CHK_DUMP_SD:        i32 = 1040;
 pub const IDC_CHK_DUMP_DECRYPTOR: i32 = 1041;
 pub const IDC_CHK_DUMP_TEXT:      i32 = 1042;
 pub const IDC_CHK_TRACE_EIP:      i32 = 1043;
+pub const IDC_CHK_TRACE_CIPHER:   i32 = 1044;
+pub const IDC_CHK_TRACE_VFS:      i32 = 1045;
+pub const IDC_CHK_TRACE_LEAF:     i32 = 1046;
+pub const IDC_CHK_TAINT_WINDOW:   i32 = 1047;
 
 #[derive(Debug)]
 enum Action {
@@ -69,6 +73,14 @@ pub fn unwrap_thread_proc(state: Arc<Mutex<State>>) {
             IsDlgButtonChecked(hwnd, IDC_CHK_DUMP_TEXT) != 0);
         crate::dump::set_flag_trace_eip(
             IsDlgButtonChecked(hwnd, IDC_CHK_TRACE_EIP) != 0);
+        crate::dump::set_flag_trace_cipher(
+            IsDlgButtonChecked(hwnd, IDC_CHK_TRACE_CIPHER) != 0);
+        crate::dump::set_flag_trace_vfs(
+            IsDlgButtonChecked(hwnd, IDC_CHK_TRACE_VFS) != 0);
+        crate::dump::set_flag_trace_leaf(
+            IsDlgButtonChecked(hwnd, IDC_CHK_TRACE_LEAF) != 0);
+        crate::dump::set_flag_taint_window(
+            IsDlgButtonChecked(hwnd, IDC_CHK_TAINT_WINDOW) != 0);
 
         // Open file dialog
         if !open_file_dialog(&state) {

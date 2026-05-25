@@ -7,6 +7,13 @@ edition = "2021"
 name = "safedisc2cleaner"
 path = "src/main.rs"
 
+# Cross-platform offline decryptor lives in its own sub-crate to avoid
+# inheriting the GUI cleaner's /SUBSYSTEM:WINDOWS link flags and windows-sys
+# feature deps.  See tools/sd2decrypt/.
+[workspace]
+members = [".", "tools/sd2decrypt"]
+exclude = []
+
 [profile.dev]
 panic = "abort"
 

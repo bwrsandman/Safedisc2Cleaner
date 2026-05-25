@@ -96,7 +96,9 @@ unsafe fn redirect_eip_esp_suspend(state: &Arc<Mutex<State>>, new_eip: u32, new_
 pub fn inject_sd205_dll(state: &Arc<Mutex<State>>) {
     unsafe {
         crate::log::msg("inject_sd205_dll: start");
+        crate::panda::mark(crate::panda::Tag::UnwrapBegin);
         if !spawn_target(state) { crate::inject::cleanup_and_reset(state); return; }
+        crate::panda::mark(crate::panda::Tag::TargetSpawned);
 
         let (ep, proc_ep, bp1) = {
             let mut st = state.lock();
@@ -126,6 +128,7 @@ pub fn inject_sd205_dll(state: &Arc<Mutex<State>>) {
             return;
         }
         crate::log::msg("BP1 hit");
+        crate::panda::mark(crate::panda::Tag::SdBaseKnown);
         let (sd_base, bp2) = {
             let mut st = state.lock();
             let base = st.ctx_eax;
@@ -153,6 +156,7 @@ pub fn inject_sd205_dll(state: &Arc<Mutex<State>>) {
             return;
         }
         crate::log::msg("BP2 hit");
+        crate::panda::mark(crate::panda::Tag::KeysVaKnown);
         let (keys_va, bp3, f42e_post, f445_post, f438_post, f43d_val) = {
             let mut st = state.lock();
             let keys = st.ctx_eax;
@@ -207,12 +211,29 @@ pub fn inject_sd205_dll(state: &Arc<Mutex<State>>) {
             return;
         }
         crate::log::msg("BP3 hit -- keys ready to read");
+        crate::panda::mark(crate::panda::Tag::KeysReady);
 
         // Phase 0: SafeDisc loader regions (already decrypted by the time
         // BP3 fires).  We capture here before the loader runs further code.
         if crate::dump::enabled() {
             crate::dump::dump_at_bp3(state);
         }
+
+        // Phase 0f: cipher_trace -- snapshot sd_tables BEFORE bulk decrypt and
+        // install a BP at the dispatcher to catch the first stub call.
+        crate::dump::snapshot_tables_pre(state);
+        crate::dump::trace_cipher_install_bp(state);
+
+        // Phase 0g: install VFS-read BP early (before BP3 release) so the very
+        // first call to sd+0x25d00 -- the bulk decrypt copy -- gets trapped.
+        // SKIP if leaf trace is also enabled -- vfs hits dominate the polling
+        // window and starve the cipher-leaf path.
+        if !crate::dump::trace_leaf_enabled() {
+            crate::dump::trace_vfs_install_bp(state);
+        }
+
+        // Phase 0h: install BP at the selector-5 cipher leaf (sd+0x29e80).
+        crate::dump::trace_leaf_install_bp(state);
 
         // Read key data from process
         let (src_va_log, dw_bec_log, key_pre_log, key_post_log, key_data16_log) = {
@@ -244,29 +265,80 @@ pub fn inject_sd205_dll(state: &Arc<Mutex<State>>) {
             // Write decrypted block back to dw_bec
             WriteProcessMemory(h, dw_bec as *const _, key_post.as_ptr() as *const _, 0x10, std::ptr::null_mut());
 
-            // Restore BP3 with 2-byte stub
+            // Restore BP3 with 2-byte stub.  Target resumes from this point;
+            // any heavyweight work below (logging, status text, file I/O) burns
+            // wall-clock the cipher gets to advance through.  Keep what comes
+            // BEFORE the trace_*_run calls minimal.
             drop(st);
+            crate::panda::mark(crate::panda::Tag::CipherWindowBegin);
+            // Tight bracket for PANDA taint analysis: emit a second marker
+            // immediately before BP3 release with zero cleaner-side noise
+            // between Begin and the actual target resume.  Recording armed
+            // on TaintWindowBegin captures the minimum possible cipher window.
+            if crate::dump::taint_window_enabled() {
+                crate::panda::mark(crate::panda::Tag::TaintWindowBegin);
+            }
             wpm_patch(state, bp3, L_0040F404_OFF, 2);
-            set_status_text(c"Decrypting code & data...");
+            crate::panda::mark(crate::panda::Tag::TargetResumed);
             (src_va, dw_bec, key_pre, key_post, key_data16)
         };
+
+        // Taint-window mode: let target run only a few milliseconds (long
+        // enough for many TEA calls to fire, but short enough that the
+        // PANDA recording stays under ~50 MB), then suspend + emit
+        // TaintWindowEnd + abort.  No dumps, no rebuild -- this mode is for
+        // cipher RE only.
+        if crate::dump::taint_window_enabled() {
+            // 5 sec: enough for SafeDisc loader to reach + execute many TEA
+            // calls (cipher first fires ~3 sec wall clock into target run).
+            // Yields ~50-200 MB nondet log -- still small enough to replay
+            // under LLVM + taint without OOM, but covers real cipher work.
+            std::thread::sleep(std::time::Duration::from_millis(5000));
+            let h_thread = state.lock().l_004105b4 as usize as HANDLE;
+            SuspendThread(h_thread);
+            crate::panda::mark(crate::panda::Tag::TaintWindowEnd);
+            crate::log::msg("taint window mode: target suspended after 5s, aborting unwrap");
+            crate::inject::cleanup_and_reset(state);
+            return;
+        }
+
+        // Phase 0e/f/g/h: tracing must start ASAP after BP3 release to catch
+        // cipher invocations before target reaches proc_ep (~1s window).
+        if crate::dump::trace_eip_enabled() {
+            crate::dump::trace_eip_window(state, proc_ep);
+        }
+        if !crate::dump::trace_leaf_enabled() {
+            crate::dump::trace_vfs_run(state, proc_ep);
+        }
+        crate::dump::trace_leaf_run(state, proc_ep);
+        crate::dump::trace_cipher_run(state, proc_ep);
+
+        // Now safe to set status + log the BP3 setup details (target's cipher
+        // has already run, or is now beyond the leaf hits).
+        set_status_text(c"Decrypting code & data...");
         crate::log::hex("L_0040F445 src VA", src_va_log);
         crate::log::bytes("L_004105E0 src (first 16 of 0x100 read)", &key_data16_log);
         crate::log::hex("dw_bec (sd_base+0x4C56C)", dw_bec_log);
         crate::log::bytes("key_block pre-decrypt (read from dw_bec)", &key_pre_log);
         crate::log::bytes("key_block post-decrypt (written to dw_bec)", &key_post_log);
 
-        // Phase 0e: if tracing requested, poll EIP between BP3 release and
-        // proc_ep arrival to capture the bulk decryptor in action.
-        if crate::dump::trace_eip_enabled() {
-            crate::dump::trace_eip_window(state, proc_ep);
-        }
-
         // Wait for proc_ep_va
         if !wait_for_eip_400ms(state, proc_ep) {
             crate::inject::cleanup_and_reset(state);
             return;
         }
+        crate::panda::mark(crate::panda::Tag::ProcEpReached);
+        crate::panda::mark(crate::panda::Tag::CipherWindowEnd);
+
+        // Pragmatic offline path: scan target heap for the live TEA key.  Cheap
+        // (~16 MB heap window, 4 KB stride).  Emits TeaKeyCaptured hypercall if
+        // found.  Failures are non-fatal -- unwrap continues normally.
+        if let Some((va, _)) = crate::dump::find_and_dump_tea_key(state, &key_post_log) {
+            crate::panda::mark_with(crate::panda::Tag::TeaKeyCaptured, va, 16);
+        }
+
+        // Phase 0f: post-decrypt table snapshot (after bulk decrypt finished).
+        crate::dump::snapshot_tables_post(state);
 
         // Phase 0c: target's .text is now SafeDisc-decrypted in memory.
         // Dump for offline cryptanalysis, then abort if any dump flag was set.

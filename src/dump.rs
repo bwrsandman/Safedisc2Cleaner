@@ -16,7 +16,8 @@ use parking_lot::Mutex;
 use windows_sys::Win32::{
     Foundation::HANDLE,
     System::Diagnostics::Debug::{
-        FlushInstructionCache, GetThreadContext, ReadProcessMemory, WriteProcessMemory, CONTEXT,
+        FlushInstructionCache, GetThreadContext, ReadProcessMemory, SetThreadContext,
+        WriteProcessMemory, CONTEXT,
     },
     System::Threading::{ResumeThread, Sleep, SuspendThread},
 };
@@ -25,26 +26,44 @@ use crate::state::State;
 
 // ---- flags (set from main() based on CLI args) -----------------------------
 
-static HEADLESS:        AtomicBool = AtomicBool::new(false);
-static FLAG_DUMP_SD:    AtomicBool = AtomicBool::new(false);
-static FLAG_DUMP_DEC:   AtomicBool = AtomicBool::new(false);
-static FLAG_DUMP_TEXT:  AtomicBool = AtomicBool::new(false);
-static FLAG_TRACE_EIP:  AtomicBool = AtomicBool::new(false);
+static HEADLESS:         AtomicBool = AtomicBool::new(false);
+static FLAG_DUMP_SD:     AtomicBool = AtomicBool::new(false);
+static FLAG_DUMP_DEC:    AtomicBool = AtomicBool::new(false);
+static FLAG_DUMP_TEXT:   AtomicBool = AtomicBool::new(false);
+static FLAG_TRACE_EIP:   AtomicBool = AtomicBool::new(false);
+static FLAG_TRACE_CIPHER: AtomicBool = AtomicBool::new(false);
+static FLAG_TRACE_VFS:    AtomicBool = AtomicBool::new(false);
+static FLAG_TRACE_LEAF:   AtomicBool = AtomicBool::new(false);
+/// When set, cleaner emits TaintWindowBegin / TaintWindowEnd hypercalls
+/// around a deliberately-short cipher execution window (suspends target
+/// after only a few ms) so a PANDA recording can fit LLVM+taint without
+/// OOM.  Aborts unwrap after the short window -- this is for cipher RE,
+/// not for producing a working SD2Cleaned.exe.
+static FLAG_TAINT_WINDOW: AtomicBool = AtomicBool::new(false);
 
-pub fn set_headless(b: bool)            { HEADLESS.store(b, Ordering::SeqCst); }
-pub fn is_headless() -> bool            { HEADLESS.load(Ordering::SeqCst) }
-pub fn set_flag_dump_sd(b: bool)        { FLAG_DUMP_SD.store(b, Ordering::SeqCst); }
-pub fn set_flag_dump_decryptor(b: bool) { FLAG_DUMP_DEC.store(b, Ordering::SeqCst); }
-pub fn set_flag_dump_text(b: bool)      { FLAG_DUMP_TEXT.store(b, Ordering::SeqCst); }
-pub fn set_flag_trace_eip(b: bool)      { FLAG_TRACE_EIP.store(b, Ordering::SeqCst); }
-pub fn enabled() -> bool                { FLAG_DUMP_SD.load(Ordering::SeqCst) }
-pub fn decryptor_enabled() -> bool      { FLAG_DUMP_DEC.load(Ordering::SeqCst) }
-pub fn text_dump_enabled() -> bool      { FLAG_DUMP_TEXT.load(Ordering::SeqCst) }
-pub fn trace_eip_enabled() -> bool      { FLAG_TRACE_EIP.load(Ordering::SeqCst) }
+pub fn set_headless(b: bool)              { HEADLESS.store(b, Ordering::SeqCst); }
+pub fn is_headless() -> bool              { HEADLESS.load(Ordering::SeqCst) }
+pub fn set_flag_dump_sd(b: bool)          { FLAG_DUMP_SD.store(b, Ordering::SeqCst); }
+pub fn set_flag_dump_decryptor(b: bool)   { FLAG_DUMP_DEC.store(b, Ordering::SeqCst); }
+pub fn set_flag_dump_text(b: bool)        { FLAG_DUMP_TEXT.store(b, Ordering::SeqCst); }
+pub fn set_flag_trace_eip(b: bool)        { FLAG_TRACE_EIP.store(b, Ordering::SeqCst); }
+pub fn set_flag_trace_cipher(b: bool)     { FLAG_TRACE_CIPHER.store(b, Ordering::SeqCst); }
+pub fn set_flag_trace_vfs(b: bool)        { FLAG_TRACE_VFS.store(b, Ordering::SeqCst); }
+pub fn set_flag_trace_leaf(b: bool)       { FLAG_TRACE_LEAF.store(b, Ordering::SeqCst); }
+pub fn set_flag_taint_window(b: bool)     { FLAG_TAINT_WINDOW.store(b, Ordering::SeqCst); }
+pub fn taint_window_enabled() -> bool     { FLAG_TAINT_WINDOW.load(Ordering::SeqCst) }
+pub fn enabled() -> bool                  { FLAG_DUMP_SD.load(Ordering::SeqCst) }
+pub fn decryptor_enabled() -> bool        { FLAG_DUMP_DEC.load(Ordering::SeqCst) }
+pub fn text_dump_enabled() -> bool        { FLAG_DUMP_TEXT.load(Ordering::SeqCst) }
+pub fn trace_eip_enabled() -> bool        { FLAG_TRACE_EIP.load(Ordering::SeqCst) }
+pub fn trace_cipher_enabled() -> bool     { FLAG_TRACE_CIPHER.load(Ordering::SeqCst) }
+pub fn trace_vfs_enabled() -> bool        { FLAG_TRACE_VFS.load(Ordering::SeqCst) }
+pub fn trace_leaf_enabled() -> bool       { FLAG_TRACE_LEAF.load(Ordering::SeqCst) }
 
 /// Returns true if any dump flag is set -- callers can use this to skip rebuild.
 pub fn any_enabled() -> bool {
     enabled() || decryptor_enabled() || text_dump_enabled() || trace_eip_enabled()
+        || trace_cipher_enabled() || trace_vfs_enabled() || trace_leaf_enabled()
 }
 
 // ---- shared FFI wrappers (single unsafe block per call) --------------------
@@ -202,6 +221,74 @@ pub fn wait_trap_and_dump(state: &Arc<Mutex<State>>) {
             "decrypt_dump: wrote {} bytes to sd_decryptor.bin", out.len())),
         Err(e) => crate::log::msg(&format!("decrypt_dump: write failed: {}", e)),
     }
+}
+
+/// Pragmatic offline path: after the target's SafeDisc loader has derived its
+/// runtime bulk-decrypt TEA key, locate that 16-byte key in target heap and
+/// dump it to disk.
+///
+/// Strategy: scan a candidate VA range in the target process for a 16-byte
+/// window that, when XOR-folded into one of the documented per-version
+/// XOR-deltas, equals the `key_post` we already know.  If found, that 16-byte
+/// window IS the live TEA key.
+///
+/// The 0x89E0AD7D delta we observed for one runblack.exe run is the first
+/// candidate to try.  Future versions may use a different delta -- expand the
+/// list as more samples are characterised.
+pub fn find_and_dump_tea_key(
+    state: &Arc<Mutex<crate::state::State>>,
+    key_post: &[u8; 16],
+) -> Option<(u32, [u8; 16])> {
+    const CANDIDATE_DELTAS: &[u32] = &[
+        0x89E0AD7D,    // runblack.exe / Black & White SD 2.05 (observed)
+    ];
+    let h_proc = state.lock().process_info as usize as HANDLE;
+    let kp: [u32; 4] = [
+        u32::from_le_bytes(key_post[0..4].try_into().unwrap()),
+        u32::from_le_bytes(key_post[4..8].try_into().unwrap()),
+        u32::from_le_bytes(key_post[8..12].try_into().unwrap()),
+        u32::from_le_bytes(key_post[12..16].try_into().unwrap()),
+    ];
+    // Build candidate target-keys per delta (key_post XOR delta_dword for each
+    // of the 4 LE u32s).
+    let candidates: Vec<(u32, [u8; 16])> = CANDIDATE_DELTAS
+        .iter()
+        .map(|&d| {
+            let mut buf = [0u8; 16];
+            for i in 0..4 {
+                let w = kp[i] ^ d;
+                buf[i*4..i*4+4].copy_from_slice(&w.to_le_bytes());
+            }
+            (d, buf)
+        })
+        .collect();
+    // Sweep typical SafeDisc-allocated heap region.  0x02000000..0x03000000
+    // covers the area where runblack-era SD loader places its key/state.
+    // 4 KB stride, 4 KB read (16 KB would be wasteful here).
+    let mut scratch = vec![0u8; 0x1000];
+    for base in (0x02000000u32..0x03000000u32).step_by(0x1000) {
+        let n = rpm(h_proc, base, &mut scratch);
+        if n < 16 { continue; }
+        for off in 0..n.saturating_sub(15) {
+            let window = &scratch[off..off + 16];
+            for (delta, candidate) in &candidates {
+                if window == candidate {
+                    let va = base + off as u32;
+                    let mut found = [0u8; 16];
+                    found.copy_from_slice(window);
+                    crate::log::msg(&format!(
+                        "tea_key: live key found @{:#010x} (delta={:#010x}) = {}",
+                        va, delta,
+                        found.iter().map(|b| format!("{:02x}", b)).collect::<String>(),
+                    ));
+                    let _ = std::fs::write("tea_key_live.bin", &found);
+                    return Some((va, found));
+                }
+            }
+        }
+    }
+    crate::log::msg("tea_key: live key NOT found in target heap scan");
+    None
 }
 
 // ---- Phase 0: dump SafeDisc loader regions at BP3 --------------------------
@@ -400,7 +487,10 @@ pub fn dump_decrypted_text(state: &Arc<Mutex<State>>) {
     let sec0_raw = u32::from_le_bytes(sec0[0x14..0x18].try_into().unwrap());
     let sec0_rsz = u32::from_le_bytes(sec0[0x10..0x14].try_into().unwrap());
 
-    let dump_size: u32 = 0x10000.min(sec0_vsz).min(sec0_rsz);
+    // Dump the full .text section so the XOR stream covers all decrypted
+    // pages.  Pages SafeDisc hasn't touched yet remain encrypted; the XOR
+    // analysis later filters by which 4KB pages differ from on-disk bytes.
+    let dump_size: u32 = sec0_vsz.min(sec0_rsz).min(0x400000); // cap 4MB
     let target_va = image_base.wrapping_add(sec0_va);
     crate::log::msg(&format!(
         "text_dump: section[0] VA={:#010x} VSize={:#x} PtrRaw={:#x} SzRaw={:#x}; \
@@ -427,6 +517,39 @@ pub fn dump_decrypted_text(state: &Arc<Mutex<State>>) {
     crate::log::msg(&format!(
         "text_dump: wrote text_decrypted.bin ({} B), text_encrypted.bin ({} B), text_xor.bin",
         decrypted.len(), encrypted.len()));
+
+    // .rdata cross-reference: read target VA image_base+.rdata_RVA, compare to
+    // on-disk encrypted .rdata.  If SafeDisc copied decrypted .rdata in place
+    // (bulk decrypt via dispatcher) the XOR stream here uses the SAME cipher
+    // primitive as .text -- gives a second known sample to verify any cipher
+    // model derived from text_xor.bin.
+    if sec_off + 0x28 * 2 <= file_data.len() {
+        let sec1 = &file_data[sec_off + 0x28..sec_off + 0x28 * 2];
+        let s1_va  = u32::from_le_bytes(sec1[0x0C..0x10].try_into().unwrap());
+        let s1_vsz = u32::from_le_bytes(sec1[0x08..0x0C].try_into().unwrap());
+        let s1_raw = u32::from_le_bytes(sec1[0x14..0x18].try_into().unwrap());
+        let s1_rsz = u32::from_le_bytes(sec1[0x10..0x14].try_into().unwrap());
+        let s1_sz: u32 = s1_vsz.min(s1_rsz).min(0x200000); // cap 2MB
+        let s1_target = image_base.wrapping_add(s1_va);
+        crate::log::msg(&format!(
+            "rdata_dump: section[1] VA={:#010x} VSize={:#x} RawOff={:#x} dumping {:#x} from process @{:#010x}",
+            s1_va, s1_vsz, s1_raw, s1_sz, s1_target));
+        let mut r_dec = vec![0u8; s1_sz as usize];
+        let m = rpm(h_proc, s1_target, &mut r_dec);
+        r_dec.truncate(m);
+        let r_enc_end = (s1_raw as usize + m).min(file_data.len());
+        let r_enc = &file_data[s1_raw as usize..r_enc_end];
+        let _ = std::fs::write("rdata_decrypted.bin", &r_dec);
+        let _ = std::fs::write("rdata_encrypted.bin", r_enc);
+        let r_xor: Vec<u8> = r_dec.iter().zip(r_enc.iter())
+            .map(|(a, b)| a ^ b).collect();
+        let _ = std::fs::write("rdata_xor.bin", &r_xor);
+        let nonzero = r_xor.iter().filter(|&&b| b != 0).count();
+        crate::log::msg(&format!(
+            "rdata_dump: wrote {} B; xor nonzero {}/{} ({:.1}%)",
+            r_dec.len(), nonzero, r_xor.len(),
+            100.0 * nonzero as f32 / r_xor.len().max(1) as f32));
+    }
 
     // Autocorrelation: identify probable key period.
     if xor.len() >= 0x1000 {
@@ -464,9 +587,15 @@ pub fn trace_eip_window(state: &Arc<Mutex<State>>, proc_ep: u32) {
     let deadline = std::time::Duration::from_secs(10);
     let mut iter: u32 = 0;
     loop {
+        // Suspend + GetThreadContext + Resume + yield: dense sampling cadence.
+        // SuspendThread synchronously stalls target, GetThreadContext returns a
+        // consistent snapshot, ResumeThread releases target for one scheduler
+        // quantum.  Sleep(0) yields just enough for the target to actually run.
+        suspend(h_thread);
         let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
         ctx.ContextFlags = 0x10007; // CONTEXT_FULL
         let ok = unsafe { GetThreadContext(h_thread, &mut ctx) };
+        resume(h_thread);
         if ok == 0 {
             crate::log::msg("eip_trace: GetThreadContext failed");
             break;
@@ -484,8 +613,7 @@ pub fn trace_eip_window(state: &Arc<Mutex<State>>, proc_ep: u32) {
             break;
         }
         iter += 1;
-        // No Sleep -- tight poll, captures more samples per ms.  GetThreadContext
-        // itself yields enough.
+        sleep(0); // give target a scheduler quantum
     }
 
     crate::log::msg(&format!(
@@ -520,4 +648,537 @@ pub fn trace_eip_window(state: &Arc<Mutex<State>>, proc_ep: u32) {
     for (page, cnt) in top.iter().take(10) {
         crate::log::msg(&format!("  {:#010x}: {} hits", page, cnt));
     }
+}
+
+// ---- Phase 0f: cipher trace -------------------------------------------------
+//
+// Snapshots sd_tables_47000 region before+after bulk decrypt, installs a BP
+// at sd+0x29d70 (dispatcher) to catch the first stub call, dumps the stub's
+// argument frame + target .text chunk pre/post, then writes dense single-step
+// samples through the dispatcher via SuspendThread/Resume cadence.
+
+const SD_TABLES_OFF:  u32   = 0x47000;
+const SD_TABLES_SIZE: usize = 0x6000;
+const DISPATCHER_OFF: u32   = 0x29d70;
+
+pub fn snapshot_tables_pre(state: &Arc<Mutex<State>>) {
+    if !trace_cipher_enabled() { return; }
+    let (h_proc, sd_base) = {
+        let st = state.lock();
+        (st.process_info as usize as HANDLE, st.safedisc_base)
+    };
+    let va = sd_base.wrapping_add(SD_TABLES_OFF);
+    let mut buf = vec![0u8; SD_TABLES_SIZE];
+    let n = rpm(h_proc, va, &mut buf);
+    buf.truncate(n);
+    match std::fs::write("tables_pre.bin", &buf) {
+        Ok(()) => crate::log::msg(&format!(
+            "cipher_trace: tables_pre.bin -- {} bytes from {:#010x}", buf.len(), va)),
+        Err(e) => crate::log::msg(&format!("cipher_trace: tables_pre write failed: {}", e)),
+    }
+}
+
+pub fn snapshot_tables_post(state: &Arc<Mutex<State>>) {
+    if !trace_cipher_enabled() { return; }
+    let (h_proc, sd_base) = {
+        let st = state.lock();
+        (st.process_info as usize as HANDLE, st.safedisc_base)
+    };
+    let va = sd_base.wrapping_add(SD_TABLES_OFF);
+    let mut buf = vec![0u8; SD_TABLES_SIZE];
+    let n = rpm(h_proc, va, &mut buf);
+    buf.truncate(n);
+    match std::fs::write("tables_post.bin", &buf) {
+        Ok(()) => crate::log::msg(&format!(
+            "cipher_trace: tables_post.bin -- {} bytes from {:#010x}", buf.len(), va)),
+        Err(e) => crate::log::msg(&format!("cipher_trace: tables_post write failed: {}", e)),
+    }
+}
+
+/// Install EB FE at sd+0x29d70 (dispatcher entry).  All 20 stubs route through
+/// here.  First trigger captures full stub call frame.
+pub fn trace_cipher_install_bp(state: &Arc<Mutex<State>>) {
+    if !trace_cipher_enabled() { return; }
+    let (h_proc, h_thread, sd_base) = {
+        let st = state.lock();
+        (st.process_info as usize as HANDLE,
+         st.l_004105b4 as usize as HANDLE,
+         st.safedisc_base)
+    };
+    let bp_va = sd_base.wrapping_add(DISPATCHER_OFF);
+
+    suspend(h_thread);
+    sleep(5);
+    let mut orig = [0u8; 2];
+    let _ = rpm(h_proc, bp_va, &mut orig);
+    CIPHER_BP_VA.store(bp_va, Ordering::SeqCst);
+    CIPHER_BP_ORIG.store(u16::from_le_bytes(orig), Ordering::SeqCst);
+    let trap: [u8; 2] = [0xEB, 0xFE];
+    let _ = wpm(h_proc, bp_va, &trap);
+    flush_icache(h_proc, bp_va, 2);
+    let mut verify = [0u8; 2];
+    let _ = rpm(h_proc, bp_va, &mut verify);
+    resume(h_thread);
+    crate::log::msg(&format!(
+        "cipher_trace: BP installed @{:#010x} orig={:02x} {:02x} verify={:02x} {:02x}",
+        bp_va, orig[0], orig[1], verify[0], verify[1]));
+}
+
+static CIPHER_BP_VA:   AtomicU32 = AtomicU32::new(0);
+static CIPHER_BP_ORIG: AtomicU16 = AtomicU16::new(0);
+
+/// Wait for BP to fire, capture full state, write cipher_trace.bin +
+/// chunk0_pre.bin, restore original bytes, single-step the dispatcher via
+/// suspend/resume cadence to capture cipher_leaf.bin, then write chunk0_post.bin.
+pub fn trace_cipher_run(state: &Arc<Mutex<State>>, proc_ep: u32) {
+    if !trace_cipher_enabled() { return; }
+    let (h_proc, h_thread, sd_base, image_base) = {
+        let st = state.lock();
+        (st.process_info as usize as HANDLE,
+         st.l_004105b4 as usize as HANDLE,
+         st.safedisc_base,
+         st.image_base)
+    };
+    let bp_va = CIPHER_BP_VA.load(Ordering::SeqCst);
+    let orig = CIPHER_BP_ORIG.load(Ordering::SeqCst).to_le_bytes();
+    crate::log::msg(&format!(
+        "cipher_trace: waiting for BP @{:#010x}", bp_va));
+
+    // Poll for BP hit (suspend/resume cadence so target gets cycles).
+    let start = std::time::Instant::now();
+    let mut hit_ctx: Option<CONTEXT> = None;
+    loop {
+        suspend(h_thread);
+        let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
+        ctx.ContextFlags = 0x10007;
+        let ok = unsafe { GetThreadContext(h_thread, &mut ctx) };
+        if ok == 0 { resume(h_thread); crate::log::msg("cipher_trace: GTC fail"); return; }
+        if ctx.Eip == bp_va {
+            hit_ctx = Some(ctx);
+            // keep suspended for snapshot work
+            break;
+        }
+        if ctx.Eip == proc_ep {
+            resume(h_thread);
+            crate::log::msg("cipher_trace: proc_ep reached without BP hit (decrypt may have completed)");
+            return;
+        }
+        resume(h_thread);
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            crate::log::msg("cipher_trace: timed out waiting for BP");
+            return;
+        }
+        sleep(0);
+    }
+    let ctx0 = hit_ctx.unwrap();
+    crate::log::msg(&format!(
+        "cipher_trace: BP hit at {:#010x} after {}ms (ESP={:#010x})",
+        ctx0.Eip, start.elapsed().as_millis(), ctx0.Esp));
+
+    // Read stack frame at ESP for 0x80 bytes.  Stub pushed:
+    //   [ESP+0x00..0x04]: return addr -> back into stub (e.g. sd+arg2)
+    //   stack-grew-down order: KEY at ESP+0x?? (pushal stored 32 bytes), pushfd 4
+    let mut stack = [0u8; 0x80];
+    let _ = rpm(h_proc, ctx0.Esp, &mut stack);
+
+    // Read arg2 struct.  Stub layout: push KEY; pushfd; pushal; push esp; push arg2; call.
+    // After call: ESP[0] = return addr (post-call site).  Going backward isn't
+    // trivial; instead, read the originating stub by parsing call-site delta:
+    // [ESP+0] points past the call, so [ESP+0-6..ESP+0-2] = imm32 (call ptr address).
+    // Easier: log the raw frame; offline decode via decryptor.bin stub table.
+    //
+    // For arg2 explicit capture: the dispatcher's [ebp+8] arg is the FIRST push
+    // (KEY), and stub also pushed arg2 separately.  Look at stack[0x20..0x30]
+    // for pushed-arg fields.
+    let arg2_va = u32::from_le_bytes(stack[0x24..0x28].try_into().unwrap());
+    crate::log::msg(&format!("cipher_trace: candidate arg2 (stack+0x24) = {:#010x}", arg2_va));
+
+    let mut arg2_buf = [0u8; 0x100];
+    let _ = rpm(h_proc, arg2_va, &mut arg2_buf);
+
+    // Write cipher_trace.bin: magic + ctx0 regs + stack + arg2 struct.
+    let mut out: Vec<u8> = Vec::with_capacity(0x300);
+    out.extend_from_slice(b"SDCIPH\0\0");
+    out.extend_from_slice(&1u32.to_le_bytes());
+    for v in &[ctx0.Eip, ctx0.Esp, ctx0.Eax, ctx0.Ebx, ctx0.Ecx, ctx0.Edx,
+               ctx0.Esi, ctx0.Edi, ctx0.Ebp, ctx0.EFlags, arg2_va] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&(stack.len() as u32).to_le_bytes());
+    out.extend_from_slice(&stack);
+    out.extend_from_slice(&(arg2_buf.len() as u32).to_le_bytes());
+    out.extend_from_slice(&arg2_buf);
+    let _ = std::fs::write("cipher_trace.bin", &out);
+    crate::log::msg(&format!("cipher_trace: wrote cipher_trace.bin ({} bytes)", out.len()));
+
+    // chunk0_pre.bin: read .text VA range likely affected by this stub.  Use
+    // image_base + .text RVA (0x1000) + arg2-dependent offset -- conservative
+    // 64KB chunk from image_base+0x1000 covers entry of .text.
+    let chunk_va = image_base.wrapping_add(0x1000);
+    let mut chunk_pre = vec![0u8; 0x10000];
+    let n = rpm(h_proc, chunk_va, &mut chunk_pre);
+    chunk_pre.truncate(n);
+    let _ = std::fs::write("chunk0_pre.bin", &chunk_pre);
+    crate::log::msg(&format!("cipher_trace: chunk0_pre.bin -- {} bytes from {:#010x}", chunk_pre.len(), chunk_va));
+
+    // Restore BP bytes so target proceeds.
+    let _ = wpm(h_proc, bp_va, &orig);
+    flush_icache(h_proc, bp_va, 2);
+
+    // Dense single-step trace through dispatcher: suspend/resume cadence, log
+    // each EIP+regs until target leaves sd_base region or hits proc_ep.
+    let mut leaf: Vec<(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32)> = Vec::with_capacity(0x4000);
+    let ss_start = std::time::Instant::now();
+    resume(h_thread); // release from the snapshot-time suspend
+    loop {
+        suspend(h_thread);
+        let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
+        ctx.ContextFlags = 0x10007;
+        let ok = unsafe { GetThreadContext(h_thread, &mut ctx) };
+        resume(h_thread);
+        if ok == 0 { break; }
+        let ms = ss_start.elapsed().as_millis() as u32;
+        leaf.push((ms, ctx.Eip, ctx.Esp, ctx.Eax, ctx.Ebx, ctx.Ecx, ctx.Edx, ctx.Esi, ctx.Edi, ctx.Ebp));
+        if ctx.Eip == proc_ep { break; }
+        if ss_start.elapsed() > std::time::Duration::from_secs(5) { break; }
+        sleep(0);
+    }
+
+    let mut out: Vec<u8> = Vec::with_capacity(16 + leaf.len() * 40);
+    out.extend_from_slice(b"SDLEAF\0\0");
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&(leaf.len() as u32).to_le_bytes());
+    for (ms, eip, esp, eax, ebx, ecx, edx, esi, edi, ebp) in &leaf {
+        for v in &[*ms, *eip, *esp, *eax, *ebx, *ecx, *edx, *esi, *edi, *ebp] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let _ = std::fs::write("single_step.bin", &out);
+    crate::log::msg(&format!("cipher_trace: single_step.bin -- {} samples", leaf.len()));
+
+    // chunk0_post.bin: re-read same chunk after the dispatcher body ran once.
+    let mut chunk_post = vec![0u8; 0x10000];
+    let n = rpm(h_proc, chunk_va, &mut chunk_post);
+    chunk_post.truncate(n);
+    let _ = std::fs::write("chunk0_post.bin", &chunk_post);
+    crate::log::msg(&format!("cipher_trace: chunk0_post.bin -- {} bytes", chunk_post.len()));
+}
+
+// ---- Phase 0g: VFS-read trace ----------------------------------------------
+//
+// Install EB FE at sd+0x25d00 (VFS-read function).  Each invocation of this
+// function corresponds to one chunk of decrypted bytes being copied from a
+// SafeDisc VFS heap buffer into the target's .text VA.  By snapshotting the
+// stack frame (4 args), ESI, EDI, and the first 64 bytes at each candidate
+// pointer on every hit, we get a full sequence of (source, dest, size,
+// source-bytes-sample) records.  The source-bytes-sample is the already-
+// decrypted output of the cipher.  Across ~100 invocations, this maps every
+// VFS-read to its source buffer + offset, revealing how SafeDisc lays out
+// decrypted data in memory before copying to the target.
+
+const VFS_OFF: u32 = 0x25d00;
+
+static VFS_BP_VA:   AtomicU32 = AtomicU32::new(0);
+static VFS_BP_ORIG: AtomicU16 = AtomicU16::new(0);
+
+/// Install EB FE at sd+0x25d00.  Call BEFORE target resumes from BP3 so the
+/// very first call to the VFS-read function (bulk decrypt) gets trapped.
+pub fn trace_vfs_install_bp(state: &Arc<Mutex<State>>) {
+    if !trace_vfs_enabled() { return; }
+    let (h_proc, h_thread, sd_base) = {
+        let st = state.lock();
+        (st.process_info as usize as HANDLE,
+         st.l_004105b4 as usize as HANDLE,
+         st.safedisc_base)
+    };
+    let vfs_va = sd_base.wrapping_add(VFS_OFF);
+
+    suspend(h_thread); sleep(5);
+    let mut orig = [0u8; 2];
+    let _ = rpm(h_proc, vfs_va, &mut orig);
+    let trap: [u8; 2] = [0xEB, 0xFE];
+    let _ = wpm(h_proc, vfs_va, &trap);
+    flush_icache(h_proc, vfs_va, 2);
+    let mut verify = [0u8; 2];
+    let _ = rpm(h_proc, vfs_va, &mut verify);
+    resume(h_thread);
+    VFS_BP_VA.store(vfs_va, Ordering::SeqCst);
+    VFS_BP_ORIG.store(u16::from_le_bytes(orig), Ordering::SeqCst);
+    crate::log::msg(&format!(
+        "vfs_trace: BP installed @{:#010x} orig={:02x} {:02x} verify={:02x} {:02x}",
+        vfs_va, orig[0], orig[1], verify[0], verify[1]));
+}
+
+pub fn trace_vfs_run(state: &Arc<Mutex<State>>, proc_ep: u32) {
+    if !trace_vfs_enabled() { return; }
+    let (h_proc, h_thread, _sd_base) = {
+        let st = state.lock();
+        (st.process_info as usize as HANDLE,
+         st.l_004105b4 as usize as HANDLE,
+         st.safedisc_base)
+    };
+    let vfs_va = VFS_BP_VA.load(Ordering::SeqCst);
+    let orig = VFS_BP_ORIG.load(Ordering::SeqCst).to_le_bytes();
+    // Original bytes at sd+0x25d00 are `51 53` = push ecx; push ebx.
+    // We KEEP the EB FE trap in place and emulate the prologue on each hit
+    // (no race, every entry traps).  If the original bytes ever differ,
+    // bail out -- the prologue we emulate would be wrong.
+    if orig != [0x51, 0x53] {
+        crate::log::msg(&format!(
+            "vfs_trace: unexpected orig bytes {:02x} {:02x}, skipping run",
+            orig[0], orig[1]));
+        return;
+    }
+
+    let mut records: Vec<u8> = Vec::with_capacity(0x8000);
+    let start = std::time::Instant::now();
+    // 8s window: bulk decrypt + early page faults captured; leaves time for
+    // subsequent trace_leaf_run to also catch cipher leaf calls before proc_ep.
+    let deadline = std::time::Duration::from_secs(8);
+    let mut hits: u32 = 0;
+    const MAX_HITS: u32 = 300;
+
+    loop {
+        sleep(0);
+        suspend(h_thread);
+        let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
+        ctx.ContextFlags = 0x10007;
+        if unsafe { GetThreadContext(h_thread, &mut ctx) } == 0 {
+            resume(h_thread); break;
+        }
+        if ctx.Eip == proc_ep {
+            resume(h_thread); break;
+        }
+        if ctx.Eip != vfs_va {
+            resume(h_thread);
+            if start.elapsed() > deadline { break; }
+            continue;
+        }
+
+        // BP hit -- snapshot stack args + sample bytes BEFORE emulating prologue.
+        let mut stack = [0u8; 0x20];
+        let _ = rpm(h_proc, ctx.Esp, &mut stack);
+        let arg1 = u32::from_le_bytes(stack[4..8].try_into().unwrap());
+        let arg2 = u32::from_le_bytes(stack[8..12].try_into().unwrap());
+        let arg3 = u32::from_le_bytes(stack[12..16].try_into().unwrap());
+        let arg4 = u32::from_le_bytes(stack[16..20].try_into().unwrap());
+        let mut esi_bytes = [0u8; 64];
+        let mut edi_bytes = [0u8; 64];
+        let _ = rpm(h_proc, arg1, &mut esi_bytes);
+        let _ = rpm(h_proc, arg4, &mut edi_bytes);
+
+        let ms = start.elapsed().as_millis() as u32;
+        records.extend_from_slice(&ms.to_le_bytes());
+        records.extend_from_slice(&ctx.Esp.to_le_bytes());
+        records.extend_from_slice(&arg1.to_le_bytes());
+        records.extend_from_slice(&arg2.to_le_bytes());
+        records.extend_from_slice(&arg3.to_le_bytes());
+        records.extend_from_slice(&arg4.to_le_bytes());
+        records.extend_from_slice(&esi_bytes);
+        records.extend_from_slice(&edi_bytes);
+        hits += 1;
+
+        // Emulate `push ecx; push ebx`: write ECX at [ESP-4], EBX at [ESP-8],
+        // ESP -= 8, EIP = vfs_va + 2.  EB FE stays at vfs_va so the next caller
+        // hits it again -- no race window.
+        let new_esp = ctx.Esp.wrapping_sub(8);
+        let _ = wpm(h_proc, ctx.Esp.wrapping_sub(4), &ctx.Ecx.to_le_bytes());
+        let _ = wpm(h_proc, new_esp, &ctx.Ebx.to_le_bytes());
+        ctx.Esp = new_esp;
+        ctx.Eip = vfs_va.wrapping_add(2);
+        let _ = unsafe { SetThreadContext(h_thread, &ctx) };
+        resume(h_thread);
+
+        if hits >= MAX_HITS { break; }
+        if start.elapsed() > deadline { break; }
+    }
+
+    // Final cleanup: restore original bytes at vfs_va so target can continue
+    // running normally if anything later calls into 0x10025d00.
+    suspend(h_thread);
+    let _ = wpm(h_proc, vfs_va, &orig);
+    flush_icache(h_proc, vfs_va, 2);
+    resume(h_thread);
+
+    let mut out: Vec<u8> = Vec::with_capacity(16 + records.len());
+    out.extend_from_slice(b"SDVFS\0\0\0");
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&hits.to_le_bytes());
+    out.extend_from_slice(&records);
+    let _ = std::fs::write("vfs_trace.bin", &out);
+    crate::log::msg(&format!("vfs_trace: {} hits, wrote {} bytes", hits, out.len()));
+}
+
+// ---- Phase 0h: leaf BP at sd+0x29e80 (selector-5 cipher leaf) --------------
+//
+// Each time selector=5 fires in the dispatcher, control reaches 0x10029e80
+// with one argument (DATA[0x60] XOR DATA[0]*7).  This is one level closer
+// to the cipher primitive than the dispatcher itself.  We trap, snapshot
+// (ctx + caller's stack frame + sample bytes at arg1), emulate the 3-byte
+// prologue (push ebp; mov ebp, esp) and continue.  Up to 50 hits captured.
+
+const LEAF_OFF: u32 = 0x29e80;
+
+static LEAF_BP_VA:   AtomicU32 = AtomicU32::new(0);
+static LEAF_BP_ORIG: AtomicU16 = AtomicU16::new(0);
+
+pub fn trace_leaf_install_bp(state: &Arc<Mutex<State>>) {
+    if !trace_leaf_enabled() { return; }
+    let (h_proc, h_thread, sd_base) = {
+        let st = state.lock();
+        (st.process_info as usize as HANDLE,
+         st.l_004105b4 as usize as HANDLE,
+         st.safedisc_base)
+    };
+    let bp_va = sd_base.wrapping_add(LEAF_OFF);
+    suspend(h_thread); sleep(5);
+    let mut orig = [0u8; 2];
+    let _ = rpm(h_proc, bp_va, &mut orig);
+    let trap: [u8; 2] = [0xEB, 0xFE];
+    let _ = wpm(h_proc, bp_va, &trap);
+    flush_icache(h_proc, bp_va, 2);
+    let mut verify = [0u8; 2];
+    let _ = rpm(h_proc, bp_va, &mut verify);
+    resume(h_thread);
+    LEAF_BP_VA.store(bp_va, Ordering::SeqCst);
+    LEAF_BP_ORIG.store(u16::from_le_bytes(orig), Ordering::SeqCst);
+    crate::log::msg(&format!(
+        "leaf_trace: BP installed @{:#010x} orig={:02x} {:02x} verify={:02x} {:02x}",
+        bp_va, orig[0], orig[1], verify[0], verify[1]));
+}
+
+pub fn trace_leaf_run(state: &Arc<Mutex<State>>, proc_ep: u32) {
+    if !trace_leaf_enabled() { return; }
+    let (h_proc, h_thread) = {
+        let st = state.lock();
+        (st.process_info as usize as HANDLE, st.l_004105b4 as usize as HANDLE)
+    };
+    let bp_va = LEAF_BP_VA.load(Ordering::SeqCst);
+    let orig = LEAF_BP_ORIG.load(Ordering::SeqCst).to_le_bytes();
+    if orig != [0x55, 0x8b] {
+        crate::log::msg(&format!(
+            "leaf_trace: unexpected orig bytes {:02x} {:02x}, skipping",
+            orig[0], orig[1]));
+        return;
+    }
+    let trap: [u8; 2] = [0xEB, 0xFE];
+
+    let mut records: Vec<u8> = Vec::with_capacity(0x8000);
+    let start = std::time::Instant::now();
+    let deadline = std::time::Duration::from_secs(30);
+    let mut hits: u32 = 0;
+    const MAX_HITS: u32 = 100;
+
+    let mut diag_logged = 0u32;
+    'outer: loop {
+        // Wait for entry BP hit.
+        let entry_ctx;
+        loop {
+            sleep(0);
+            suspend(h_thread);
+            let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
+            ctx.ContextFlags = 0x10007;
+            if unsafe { GetThreadContext(h_thread, &mut ctx) } == 0 {
+                resume(h_thread); break 'outer;
+            }
+            // Log first few EIPs so we can see what target is actually doing.
+            if diag_logged < 8 {
+                crate::log::msg(&format!(
+                    "leaf_trace: poll EIP={:#010x} (want bp_va={:#010x} or proc_ep={:#010x})",
+                    ctx.Eip, bp_va, proc_ep));
+                diag_logged += 1;
+            }
+            if ctx.Eip == proc_ep { resume(h_thread); break 'outer; }
+            if ctx.Eip == bp_va { entry_ctx = ctx; break; }
+            resume(h_thread);
+            if start.elapsed() > deadline { break 'outer; }
+        }
+
+        // Snapshot entry state + EDI source/dest bytes BEFORE the call.
+        let ctx0 = entry_ctx;
+        let mut stack = [0u8; 0x40];
+        let _ = rpm(h_proc, ctx0.Esp, &mut stack);
+        let ret_addr = u32::from_le_bytes(stack[0..4].try_into().unwrap());
+        let arg1 = u32::from_le_bytes(stack[4..8].try_into().unwrap());
+        let mut arg_bytes = [0u8; 128];
+        let _ = rpm(h_proc, arg1, &mut arg_bytes);
+        let edi_va = ctx0.Edi;
+        let mut edi_pre = [0u8; 0x80];
+        let _ = rpm(h_proc, edi_va, &mut edi_pre);
+
+        // Restore the 2 stolen bytes at bp_va (the third byte 'ec' is intact).
+        let _ = wpm(h_proc, bp_va, &orig);
+        flush_icache(h_proc, bp_va, 2);
+        // Install shadow BP at the function's return address.
+        let mut ret_orig = [0u8; 2];
+        let _ = rpm(h_proc, ret_addr, &mut ret_orig);
+        let _ = wpm(h_proc, ret_addr, &trap);
+        flush_icache(h_proc, ret_addr, 2);
+        // Let target run the function naturally.  EIP is already at bp_va
+        // (which now holds 55 8b again).  Resume.
+        resume(h_thread);
+
+        // Wait for shadow BP hit (function returned).
+        let shadow_hit;
+        loop {
+            sleep(0);
+            suspend(h_thread);
+            let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
+            ctx.ContextFlags = 0x10007;
+            if unsafe { GetThreadContext(h_thread, &mut ctx) } == 0 {
+                resume(h_thread); break 'outer;
+            }
+            if ctx.Eip == ret_addr { shadow_hit = ctx; break; }
+            if ctx.Eip == proc_ep { resume(h_thread); break 'outer; }
+            resume(h_thread);
+            if start.elapsed() > deadline { break 'outer; }
+        }
+
+        // Snapshot EDI bytes AFTER the call (use the pre-call EDI VA, since
+        // the function may have clobbered EDI on return).
+        let mut edi_post = [0u8; 0x80];
+        let _ = rpm(h_proc, edi_va, &mut edi_post);
+
+        // Restore shadow BP bytes + flush icache.
+        let _ = wpm(h_proc, ret_addr, &ret_orig);
+        flush_icache(h_proc, ret_addr, 2);
+        // Re-arm entry BP (only if more hits desired).
+        if hits + 1 < MAX_HITS {
+            let _ = wpm(h_proc, bp_va, &trap);
+            flush_icache(h_proc, bp_va, 2);
+        }
+        resume(h_thread);
+
+        // Record entry ctx + arg_bytes + edi_pre/post + post-return regs (EAX
+        // is the typical return value).
+        let ms = start.elapsed().as_millis() as u32;
+        records.extend_from_slice(&ms.to_le_bytes());
+        for v in &[ctx0.Eip, ctx0.Esp, ctx0.Eax, ctx0.Ebx, ctx0.Ecx, ctx0.Edx,
+                   ctx0.Esi, ctx0.Edi, ctx0.Ebp, arg1, ret_addr, shadow_hit.Eax] {
+            records.extend_from_slice(&v.to_le_bytes());
+        }
+        records.extend_from_slice(&stack);
+        records.extend_from_slice(&arg_bytes);
+        records.extend_from_slice(&edi_pre);
+        records.extend_from_slice(&edi_post);
+        hits += 1;
+
+        if hits >= MAX_HITS { break; }
+        if start.elapsed() > deadline { break; }
+    }
+
+    // Final cleanup: ensure bytes at bp_va are the original.
+    suspend(h_thread);
+    let _ = wpm(h_proc, bp_va, &orig);
+    flush_icache(h_proc, bp_va, 2);
+    resume(h_thread);
+
+    // Record size: 4 + 12*4 + 0x40 + 128 + 0x80 + 0x80 = 4 + 48 + 64 + 128 + 256 = 500.
+    let mut out: Vec<u8> = Vec::with_capacity(16 + records.len());
+    out.extend_from_slice(b"SDLEF\0\0\0");
+    out.extend_from_slice(&2u32.to_le_bytes()); // version 2 (added edi_pre/post)
+    out.extend_from_slice(&hits.to_le_bytes());
+    out.extend_from_slice(&records);
+    let _ = std::fs::write("leaf_trace.bin", &out);
+    crate::log::msg(&format!("leaf_trace: {} hits, wrote {} bytes", hits, out.len()));
 }
