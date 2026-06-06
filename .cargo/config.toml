@@ -6,7 +6,7 @@ xbuild = "xwin build --target i686-pc-windows-msvc --xwin-arch x86"
 [target.i686-pc-windows-msvc]
 rustflags = [
     "-C", "target-feature=+crt-static",
-    "-C", "link-arg=/SUBSYSTEM:WINDOWS,5.01",
+    "-C", "link-arg=/SUBSYSTEM:CONSOLE,5.01",
     "-C", "link-arg=/OSVERSION:5.01",
     # YY-Thunks obj redefines some kernel32 import thunks; allow duplicates.
     "-C", "link-arg=/FORCE:MULTIPLE",

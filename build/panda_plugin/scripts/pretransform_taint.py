@@ -35,6 +35,16 @@ def main():
     panda.enable_llvm()
     panda.enable_llvm_helpers()
     panda.load_plugin("taint2")
+    # taint_stringops: propagate taint across rep movs* / stos* / lods*.
+    # taint2 emits these as opaque QEMU helper calls, so labels never reach
+    # the destination buffer without this assist.  See build/panda_plugin/
+    # taint_stringops/ for the plugin source.
+    import os
+    so = "/work/build/panda_plugin/output/panda_taint_stringops.so"
+    dst = "/usr/local/lib/panda/i386/panda_taint_stringops.so"
+    if os.path.exists(so) and not os.path.exists(dst):
+        import shutil; shutil.copy(so, dst)
+    panda.load_plugin("taint_stringops")
     state = {"labelled": False, "calls": 0}
     outf = open(args.out, "w")
 

@@ -428,7 +428,7 @@ use parking_lot::Mutex;
                 Diagnostics::Debug::ReadProcessMemory,
                 Threading::Sleep,
             };
-            use crate::gui::set_status_text;
+            use crate::log::set_status_text;
 
             set_status_text(c"Reading sections (Your system may freeze for a while)");
 
@@ -504,7 +504,7 @@ use parking_lot::Mutex;
     pub fn read_and_rebuild(state: &Arc<Mutex<State>>, rr: u32) {
         unsafe {
             use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-            use crate::gui::set_status_text;
+            use crate::log::set_status_text;
 
             // Read 0x10 bytes from rr to check completion sentinel
             {

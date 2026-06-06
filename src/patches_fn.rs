@@ -8,9 +8,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     CreateFileA, SetFileTime, WriteFile, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
 };
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
-use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxA, MB_OK};
 
-use crate::{data::*, gui::set_status_text, state::State};
+use crate::{data::*, log::set_status_text, state::State};
 
 // ---- Slice helpers ----------------------------------------------------------
 
@@ -141,6 +140,10 @@ fn set_output_size(state: &Arc<Mutex<State>>, last_off: usize) {
     crate::log::hex("  WriteFile rc", wf_rc as u32);
     crate::log::hex("  bytes_written", w);
     crate::log::hex("  GetLastError after WriteFile", wf_err);
+    if wf_rc != 0 && w == file_size {
+        crate::inject::mark_success();
+        println!("ok: wrote {}", if is_dll { "SD2cleaned.dll" } else { "SD2cleaned.exe" });
+    }
 
     {
         let st = state.lock();
@@ -156,26 +159,6 @@ fn set_output_size(state: &Arc<Mutex<State>>, last_off: usize) {
     unsafe { CloseHandle(h) };
 
     unsafe { set_status_text(c"Done!") };
-
-    let st = state.lock();
-    let (msg, title) = if st.is_dll != 0 {
-        (
-            b"SD2Cleaned.dll created. Please rename it & test it !\n\nIf you want to unwrap another file, please restart the program.\0" as &[u8],
-            b"Woohoo\0" as &[u8],
-        )
-    } else {
-        (b"SD2Cleaned.exe created. Please test it !\0" as &[u8], b"Woohoo\0" as &[u8])
-    };
-    drop(st);
-    unsafe {
-        MessageBoxA(
-            crate::gui::get_h_wnd_main(),
-            msg.as_ptr(),
-            title.as_ptr(),
-            MB_OK,
-        );
-    }
-
     crate::inject::cleanup_and_reset(state);
 }
 
@@ -195,14 +178,7 @@ fn check_jumptable(state: &Arc<Mutex<State>>) -> bool {
     let st = state.lock();
     if st.buf_import_tbl[0] != st.sd_text_rva {
         drop(st);
-        unsafe {
-            MessageBoxA(
-                crate::gui::get_h_wnd_main(),
-                c"stxt774 jump table error.\nPlease report this.".as_ptr() as *const u8,
-                c"Safedisc 2 Cleaner".as_ptr() as *const u8,
-                MB_OK,
-            );
-        }
+        eprintln!("error: stxt774 jump table error. Please report this.");
         crate::inject::cleanup_and_reset(state);
         return false;
     }
@@ -286,17 +262,7 @@ fn fix_jumptbl_calls(
         "fix_jumptbl_calls: complete ({} entries processed, {} warns)",
         count, warn_count));
     if warn_count > 0 {
-        unsafe {
-            MessageBoxA(
-                crate::gui::get_h_wnd_main(),
-                format!(
-                    "{} entries in the stxt774 jump table had unexpected opcodes.\nSee log for details.\0",
-                    warn_count
-                ).as_ptr(),
-                c"Safedisc 2 Cleaner".as_ptr() as *const u8,
-                MB_OK,
-            );
-        }
+        eprintln!("warning: {} entries in the stxt774 jump table had unexpected opcodes.", warn_count);
     }
 }
 
@@ -477,6 +443,7 @@ pub fn rebuild_d(state: &Arc<Mutex<State>>) {
 /// SD 2.60 variant E: rebase + decrypt_imports_v4 + demangle_imports + fix_calls_v5 + jump table.
 /// Falls through to rebuild_f if L_00410556 != 0.
 pub fn rebuild_e(state: &Arc<Mutex<State>>) {
+    crate::log::msg("rebuild_e (no fix_opcodes, no table read)");
     unsafe { set_status_text(c"Preparing to rebuild...") };
     {
         let mut st = state.lock();
@@ -533,4 +500,5 @@ pub fn rebuild_g(state: &Arc<Mutex<State>>) {
     crate::relocs::win::fix_calls_v5(state);
     unsafe { set_status_text(c"Fixing references to stxt774 jump table...") };
     rebuild_f(state);
+    crate::panda::mark(crate::panda::Tag::UnwrapEnd);
 }

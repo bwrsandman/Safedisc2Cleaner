@@ -11,30 +11,9 @@ use windows_sys::Win32::{
         WriteFile, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, OPEN_EXISTING,
     },
     System::Memory::{VirtualAlloc, VirtualFree, MEM_COMMIT, MEM_RELEASE, PAGE_READWRITE},
-    UI::{
-        Controls::IsDlgButtonChecked,
-        Controls::Dialogs::{GetOpenFileNameA, OPENFILENAMEA},
-        WindowsAndMessaging::{CharLowerA, MessageBoxA, MB_OK},
-    },
 };
 
-use crate::{
-    gui::{get_h_wnd_main, set_b_closing, set_status_text},
-    state::State,
-};
-
-// Control IDs from the .rc dialog resource
-pub const IDC_RADIO_VER_A: i32 = 0x401;
-pub const IDC_RADIO_OPT_A: i32 = 0x3FC;
-pub const IDC_CHK_OPT: i32 = 0x406;
-pub const IDC_CHK_DUMP_SD:        i32 = 1040;
-pub const IDC_CHK_DUMP_DECRYPTOR: i32 = 1041;
-pub const IDC_CHK_DUMP_TEXT:      i32 = 1042;
-pub const IDC_CHK_TRACE_EIP:      i32 = 1043;
-pub const IDC_CHK_TRACE_CIPHER:   i32 = 1044;
-pub const IDC_CHK_TRACE_VFS:      i32 = 1045;
-pub const IDC_CHK_TRACE_LEAF:     i32 = 1046;
-pub const IDC_CHK_TAINT_WINDOW:   i32 = 1047;
+use crate::{log::set_status_text, state::State};
 
 #[derive(Debug)]
 enum Action {
@@ -54,45 +33,14 @@ enum Action {
 
 pub fn unwrap_thread_proc(state: Arc<Mutex<State>>) {
     unsafe {
-        let hwnd = get_h_wnd_main();
-        set_b_closing(1);
-
-        // Read UI state before the file dialog takes focus
-        {
-            let mut st = state.lock();
-            st.ui_ver_a = IsDlgButtonChecked(hwnd, IDC_RADIO_VER_A);
-            st.ui_opt_a = IsDlgButtonChecked(hwnd, IDC_RADIO_OPT_A);
-            st.ui_nocd = IsDlgButtonChecked(hwnd, IDC_CHK_OPT);
-        }
-        // Read dump-option checkboxes -> dump module flags.
-        crate::dump::set_flag_dump_sd(
-            IsDlgButtonChecked(hwnd, IDC_CHK_DUMP_SD) != 0);
-        crate::dump::set_flag_dump_decryptor(
-            IsDlgButtonChecked(hwnd, IDC_CHK_DUMP_DECRYPTOR) != 0);
-        crate::dump::set_flag_dump_text(
-            IsDlgButtonChecked(hwnd, IDC_CHK_DUMP_TEXT) != 0);
-        crate::dump::set_flag_trace_eip(
-            IsDlgButtonChecked(hwnd, IDC_CHK_TRACE_EIP) != 0);
-        crate::dump::set_flag_trace_cipher(
-            IsDlgButtonChecked(hwnd, IDC_CHK_TRACE_CIPHER) != 0);
-        crate::dump::set_flag_trace_vfs(
-            IsDlgButtonChecked(hwnd, IDC_CHK_TRACE_VFS) != 0);
-        crate::dump::set_flag_trace_leaf(
-            IsDlgButtonChecked(hwnd, IDC_CHK_TRACE_LEAF) != 0);
-        crate::dump::set_flag_taint_window(
-            IsDlgButtonChecked(hwnd, IDC_CHK_TAINT_WINDOW) != 0);
-
-        // Open file dialog
-        if !open_file_dialog(&state) {
-            cleanup_and_reset(&state);
-            return;
-        }
+        // Dump/trace flags and ui_ver_a are set from argv before this runs.
         set_status_text(c"Reading file...");
 
-        // Lowercase path and open file
+        // Open the (argv-supplied) target file.
         {
             let mut st = state.lock();
-            CharLowerA(st.sz_target_path.as_mut_ptr());
+            // Lowercase for the case-insensitive .exe/.dll extension check.
+            st.sz_target_path.make_ascii_lowercase();
             SetFileAttributesA(st.sz_target_path.as_ptr(), FILE_ATTRIBUTE_NORMAL);
 
             let h = CreateFileA(
@@ -306,19 +254,8 @@ fn msg_bytes(s: String) -> std::ffi::CString {
 }
 
 fn show_msg(msg: &CStr) {
-    if crate::dump::is_headless() {
-        if let Ok(s) = msg.to_str() {
-            crate::log::msg(&format!("[show_msg suppressed] {}", s.replace('\n', " | ")));
-        }
-        return;
-    }
-    unsafe {
-        MessageBoxA(
-            get_h_wnd_main(),
-            msg.as_ptr() as *const u8,
-            c"Safedisc 2 Cleaner".as_ptr() as *const u8,
-            MB_OK,
-        );
+    if let Ok(s) = msg.to_str() {
+        crate::log::msg(&format!("[msg] {}", s.replace('\n', " | ")));
     }
 }
 
@@ -707,27 +644,6 @@ unsafe fn dispatch(
     }
 }
 
-unsafe fn open_file_dialog(state: &Arc<Mutex<State>>) -> bool {
-    // Headless / scripted mode: if sz_target_path is already populated (set by
-    // main() from argv), skip the file dialog entirely.
-    {
-        let st = state.lock();
-        if st.sz_target_path[0] != 0 {
-            return true;
-        }
-    }
-    let mut st = state.lock();
-    let mut ofn: OPENFILENAMEA = std::mem::zeroed();
-    ofn.lStructSize = std::mem::size_of_val(&ofn) as u32;
-    ofn.hwndOwner = get_h_wnd_main();
-    ofn.lpstrFilter = b"Safedisc 2 protected exe/dll\0*.exe;*.dll\0\0".as_ptr();
-    ofn.lpstrFile = st.sz_target_path.as_mut_ptr();
-    ofn.nMaxFile = 256;
-    ofn.Flags = 0x1000 | 0x0800; // OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST
-    drop(st);
-    GetOpenFileNameA(&mut ofn) != 0
-}
-
 pub fn err_heap_create(state: &Arc<Mutex<State>>) {
     err(state, c"Cannot create heap!");
 }
@@ -739,24 +655,16 @@ pub fn err_not_done(state: &Arc<Mutex<State>>) {
 }
 
 fn err(state: &Arc<Mutex<State>>, msg: &CStr) {
-    if crate::dump::is_headless() {
-        if let Ok(s) = msg.to_str() {
-            crate::log::msg(&format!("[err suppressed] {}", s.replace('\n', " | ")));
-        }
-    } else {
-        unsafe {
-            MessageBoxA(
-                get_h_wnd_main(),
-                msg.as_ptr() as *const u8,
-                c"Safedisc 2 Cleaner".as_ptr() as *const u8,
-                MB_OK,
-            );
-        }
+    if let Ok(s) = msg.to_str() {
+        eprintln!("error: {}", s.replace('\n', " | "));
     }
     cleanup_and_reset(state);
 }
 
 pub fn cleanup_and_reset(state: &Arc<Mutex<State>>) {
+    // Kill the whole target tree (target + any SafeDisc cleanup child / relaunch)
+    // so nothing outlives the cleaner to crash and pop Wine's debugger.
+    crate::proc_ctrl::kill_job();
     unsafe {
         let mut st = state.lock();
         // In dump mode the target was aborted mid-decryption -- kill it so it
@@ -787,9 +695,20 @@ pub fn cleanup_and_reset(state: &Arc<Mutex<State>>) {
             CloseHandle(st.h_thread as usize as HANDLE);
         }
         *st = State::new();
-        set_status_text(c"Press Unwrap to open protected file.");
-        set_b_closing(0);
     }
+}
+
+use std::sync::atomic::{AtomicBool, Ordering};
+static SUCCESS: AtomicBool = AtomicBool::new(false);
+
+/// True once a cleaned file was written. Read by main() for the process exit code.
+pub fn succeeded() -> bool {
+    SUCCESS.load(Ordering::SeqCst)
+}
+
+/// Mark that a cleaned file was successfully written (from any output path).
+pub fn mark_success() {
+    SUCCESS.store(true, Ordering::SeqCst);
 }
 
 pub fn write_output(state: &Arc<Mutex<State>>) {
@@ -825,13 +744,10 @@ pub fn write_output(state: &Arc<Mutex<State>>) {
         );
         CloseHandle(h);
         set_status_text(c"Done!");
-        let msg = if st.is_dll != 0 {
-            b"SD2Cleaned.dll created. Please rename it & test it !\n\nIf you want to unwrap another file, please restart the program.\0" as &[u8]
-        } else {
-            b"SD2Cleaned.exe created. Please test it !\0" as &[u8]
-        };
+        let is_dll = st.is_dll != 0;
         drop(st);
-        MessageBoxA(get_h_wnd_main(), msg.as_ptr(), c"Woohoo".as_ptr() as *const u8, MB_OK);
+        SUCCESS.store(true, Ordering::SeqCst);
+        println!("ok: wrote {}", if is_dll { "SD2cleaned.dll" } else { "SD2cleaned.exe" });
     }
 }
 

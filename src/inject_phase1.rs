@@ -13,10 +13,9 @@ use windows_sys::Win32::{
         Threading::{CreateProcessA, Sleep, PROCESS_INFORMATION, STARTUPINFOA,
                     CREATE_SUSPENDED},
     },
-    UI::WindowsAndMessaging::{MessageBoxA, MB_OK},
 };
 
-use crate::{data::*, gui::set_status_text, proc_ctrl::*, state::State};
+use crate::{data::*, log::set_status_text, proc_ctrl::*, state::State};
 
 fn r32s(s: &[u8], off: usize) -> u32 {
     u32::from_le_bytes(s[off..off + 4].try_into().unwrap())
@@ -201,8 +200,7 @@ unsafe fn gai_api_read_loop(state: &Arc<Mutex<State>>) -> bool {
         ctx.ContextFlags = CONTEXT_FLAGS;
         if GetThreadContext(h, &mut ctx) == 0 {
             // err_decrypt_api
-            let _ = MessageBoxA(0, c"Unable to decrypt API stuff!".as_ptr() as *const u8,
-                c"Safedisc 2 Cleaner".as_ptr() as *const u8, MB_OK);
+            eprintln!("error: unable to decrypt API stuff!");
             crate::inject::cleanup_and_reset(state);
             return false;
         }
@@ -674,9 +672,7 @@ unsafe fn gai_chain_final(state: &Arc<Mutex<State>>) -> bool {
             st.lp_file_data[file_off..file_off + 0xF10].copy_from_slice(src);
         } else {
             drop(st);
-            MessageBoxA(crate::gui::get_h_wnd_main(),
-                c"Unable to decrypt this piece of API stuff.\n\nDecrypting & rebuilding will continue,\nbut there might be some malfunctions in the unwrapped file.".as_ptr() as *const u8,
-                c"Safedisc 2 Cleaner".as_ptr() as *const u8, MB_OK);
+            eprintln!("warning: unable to decrypt a piece of API data; output may malfunction.");
         }
         // Advance L_0041055E_idx
         let mut st = state.lock();
@@ -849,9 +845,7 @@ pub fn gather_api_info(state: &Arc<Mutex<State>>) {
                 let mut st = state.lock();
                 st.dw_198F0 = st.dw_198F0.wrapping_add(4);
             }
-            MessageBoxA(crate::gui::get_h_wnd_main(),
-                c"Unable to decrypt this piece of API stuff.\n\nDecrypting & rebuilding will continue,\nbut there might be some malfunctions in the unwrapped file.".as_ptr() as *const u8,
-                c"Safedisc 2 Cleaner".as_ptr() as *const u8, MB_OK);
+            eprintln!("warning: unable to decrypt a piece of API data; output may malfunction.");
         } else {
             wpm_patch(state, sd_off1_va, L_0040F3CF_OFF, 2);
             wpm_patch(state, sd_off2_va, L_0040F3CC_OFF, 2);
@@ -1267,9 +1261,7 @@ pub fn inject_sd205_exe(state: &Arc<Mutex<State>>) {
                 // sd205_done: restore EP, SetThreadContext, warn dialog, try next
                 wpm_patch(state, proc_ep, L_0040F3CC_OFF, 2);
                 redirect_eip(state, proc_ep);
-                MessageBoxA(crate::gui::get_h_wnd_main(),
-                    c"Unable to decrypt this piece of API stuff.\n\nDecrypting & rebuilding will continue,\nbut there might be some malfunctions in the unwrapped file.".as_ptr() as *const u8,
-                    c"Safedisc 2 Cleaner".as_ptr() as *const u8, MB_OK);
+                eprintln!("warning: unable to decrypt a piece of API data; output may malfunction.");
                 let next = state.lock().next_api_va;
                 if next == 0 { break; }
                 state.lock().api_node_va = next;
@@ -1440,11 +1432,6 @@ pub fn inject_sd202_dll(state: &Arc<Mutex<State>>) {
 /// x86 asm that issues the equivalent in-process call sequence.  Out of scope
 /// for this port -- bail out with a clear message.
 pub unsafe fn load_via_library(state: &Arc<Mutex<State>>) {
-    MessageBoxA(
-        crate::gui::get_h_wnd_main(),
-        c"SafeDisc DLL injection (LoadLibrary hook path) is not implemented in this build.\nUse the original tool for DLL files.".as_ptr() as *const u8,
-        c"Safedisc 2 Cleaner".as_ptr() as *const u8,
-        MB_OK,
-    );
+    eprintln!("error: SafeDisc DLL injection (LoadLibrary hook path) is not implemented in this build.");
     crate::inject::cleanup_and_reset(state);
 }

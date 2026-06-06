@@ -1,60 +1,47 @@
 #![cfg(windows)]
-//! Minimal file logger.  Writes to safedisc2cleaner-rust.log in current dir.
+//! Minimal stdout logger for the command-line tool.
 
-use std::fs::File;
-use std::io::Write;
-use std::sync::{Mutex, OnceLock};
+use std::ffi::CStr;
+use std::sync::OnceLock;
 use std::time::Instant;
 
-static LOG: OnceLock<Mutex<Option<File>>> = OnceLock::new();
 static START: OnceLock<Instant> = OnceLock::new();
 
-fn log_cell() -> &'static Mutex<Option<File>> {
-    LOG.get_or_init(|| Mutex::new(None))
-}
-
-/// Open (or truncate + reopen) the log file.  Call once at process start.
+/// Initialize the elapsed-time clock. Call once at process start.
 pub fn open() {
     let _ = START.set(Instant::now());
-    let f = File::create("safedisc2cleaner-rust.log").ok();
-    *log_cell().lock().unwrap() = f;
-    msg("--- safedisc2cleaner log open ---");
+    msg("--- safedisc2cleaner ---");
 }
 
-fn write_raw(buf: &[u8]) {
-    if let Ok(mut guard) = log_cell().lock() {
-        if let Some(f) = guard.as_mut() {
-            let _ = f.write_all(buf);
-            let _ = f.flush();
-        }
-    }
+fn elapsed_ms() -> u64 {
+    START.get().map(|t| t.elapsed().as_millis() as u64).unwrap_or(0)
 }
 
-/// Log a plain text message with elapsed-ms prefix and newline.
+/// Log a plain text message with an elapsed-ms prefix.
 pub fn msg(s: &str) {
-    let ms = START.get().map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
-    let line = format!("[+{:07}ms] {}\r\n", ms, s);
-    write_raw(line.as_bytes());
+    println!("[+{:07}ms] {}", elapsed_ms(), s);
 }
 
 /// Log "name = 0xVAL".
 pub fn hex(name: &str, val: u32) {
-    let line = format!("    {} = {:#010x}\r\n", name, val);
-    write_raw(line.as_bytes());
+    println!("    {} = {:#010x}", name, val);
 }
 
-/// Log small byte buffer as hex.
+/// Log a small byte buffer as hex.
 pub fn bytes(name: &str, buf: &[u8]) {
     let mut s = String::with_capacity(name.len() + buf.len() * 3 + 8);
     s.push_str("    ");
     s.push_str(name);
     s.push_str(" =");
-    for b in buf { s.push_str(&format!(" {:02x}", b)); }
-    s.push_str("\r\n");
-    write_raw(s.as_bytes());
+    for b in buf {
+        s.push_str(&format!(" {:02x}", b));
+    }
+    println!("{s}");
 }
 
-/// Drop the file handle (flushes + closes via Drop).  Optional.
-pub fn close() {
-    *log_cell().lock().unwrap() = None;
+/// Progress/status line (formerly the GUI status bar).
+pub fn set_status_text(s: &CStr) {
+    if let Ok(t) = s.to_str() {
+        msg(t);
+    }
 }

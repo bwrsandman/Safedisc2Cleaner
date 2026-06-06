@@ -11,7 +11,12 @@ use windows_sys::Win32::{
         Diagnostics::Debug::{
             GetThreadContext, ReadProcessMemory, SetThreadContext, WriteProcessMemory, CONTEXT,
         },
-        Threading::{ResumeThread, Sleep, CREATE_SUSPENDED},
+        LibraryLoader::{GetModuleHandleA, GetProcAddress},
+        Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx},
+        Threading::{
+            CreateRemoteThread, ResumeThread, Sleep, WaitForSingleObject,
+            CREATE_SUSPENDED, INFINITE,
+        },
     },
 };
 
@@ -19,15 +24,54 @@ use crate::state::State;
 
 pub const CONTEXT_FLAGS: u32 = 0x1001F; // CONTEXT_FULL on x86
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+// Job object the target tree is assigned to, so we can kill it all at teardown.
+static JOB: AtomicUsize = AtomicUsize::new(0);
+
+// Put the target into a kill-on-close job. SafeDisc spawns a `~*.tmp` cleanup
+// child (and may relaunch the game); without this they outlive the cleaner,
+// crash, and pop Wine's debugger. Children inherit the job unless they break away.
+unsafe fn setup_job(h_process: HANDLE) {
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+    if job == 0 {
+        return;
+    }
+    let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(
+        job,
+        JobObjectExtendedLimitInformation,
+        &info as *const _ as *const _,
+        std::mem::size_of_val(&info) as u32,
+    );
+    AssignProcessToJobObject(job, h_process);
+    JOB.store(job as usize, Ordering::SeqCst);
+}
+
+/// Terminate the target's whole process tree (and close the job).
+pub fn kill_job() {
+    let job = JOB.swap(0, Ordering::SeqCst);
+    if job != 0 {
+        unsafe {
+            windows_sys::Win32::System::JobObjects::TerminateJobObject(job as HANDLE, 1);
+            windows_sys::Win32::Foundation::CloseHandle(job as HANDLE);
+        }
+    }
+}
+
 // Spawn the target EXE suspended.  Returns true on success, false if
 // CreateProcessA failed (target's dependencies missing, file gone, etc.).
 // Matches spawn_target in entry.asm.
 pub fn spawn_target(state: &Arc<Mutex<State>>) -> bool {
-    use crate::gui::{get_h_wnd_main, set_status_text};
+    use crate::log::set_status_text;
     use windows_sys::Win32::{
         Foundation::GetLastError,
         System::Threading::{CreateProcessA, PROCESS_INFORMATION, STARTUPINFOA},
-        UI::WindowsAndMessaging::{MessageBoxA, MB_ICONERROR, MB_OK},
     };
 
     unsafe { set_status_text(c"Creating process...") };
@@ -56,14 +100,9 @@ pub fn spawn_target(state: &Arc<Mutex<State>>) -> bool {
         crate::log::msg("spawn_target: CreateProcessA failed");
         crate::log::hex("GetLastError", err);
         drop(st);
-        let msg = format!(
-            "Cannot launch target process.\nWindows error {} ({:#x}).\n\nLikely the target depends on a DLL that isn't available\non this system (common for SafeDisc-protected files\nrun outside their original CD/install context).\0",
-            err, err
-        );
-        unsafe {
-            MessageBoxA(get_h_wnd_main(), msg.as_ptr(),
-                c"Safedisc 2 Cleaner".as_ptr() as *const u8, MB_OK | MB_ICONERROR);
-        }
+        eprintln!(
+            "error: cannot launch target process (Windows error {err} {err:#x}). \
+             Likely a missing dependency DLL -- run from the target's own directory.");
         return false;
     }
     crate::log::hex("spawn_target: process_info", pi.hProcess as u32);
@@ -74,8 +113,105 @@ pub fn spawn_target(state: &Arc<Mutex<State>>) -> bool {
     st.dw_process_id = pi.dwProcessId;
     st.dw_thread_id = pi.dwThreadId;
     st.l_004105b4 = pi.hThread as u32;
+    drop(st);
+    // Assign to a kill-on-close job before resuming, so the whole tree dies at teardown.
+    unsafe { setup_job(pi.hProcess) };
+    inject_shim(state);
+    // Experimental no-DLL secdrv shim: a built-in compiled-Rust code blob injected
+    // directly into the target (see secdrv_shim.rs). Off unless SD2_SHIM_BLOB is set,
+    // so the working DLL path (SD2_SHIM_DLL) above is unaffected.
+    if std::env::var("SD2_SHIM_BLOB").is_ok() {
+        unsafe { crate::secdrv_shim::install(pi.hProcess); }
+    }
     unsafe { set_status_text(c"Gathering information...") };
     true
+}
+
+// Remote-load a shim DLL into the (still-suspended) target process.
+// Reads the DLL path from SD2_SHIM_DLL; no-op if unset.
+// Must be called while the target is suspended (before any ResumeThread).
+fn inject_shim(state: &Arc<Mutex<State>>) {
+    let path = match std::env::var("SD2_SHIM_DLL") {
+        Ok(p) => p,
+        Err(_) => return,
+    };
+
+    crate::log::msg(&format!("inject_shim: loading {}", path));
+
+    let hproc = state.lock().process_info as usize as HANDLE;
+
+    // Write the DLL path (NUL-terminated) into target address space.
+    let path_bytes = {
+        let mut b = path.into_bytes();
+        b.push(0);
+        b
+    };
+
+    let remote_buf = unsafe {
+        VirtualAllocEx(
+            hproc,
+            std::ptr::null(),
+            path_bytes.len(),
+            MEM_COMMIT | MEM_RESERVE,
+            PAGE_READWRITE,
+        )
+    };
+    if remote_buf.is_null() {
+        crate::log::msg("inject_shim: VirtualAllocEx failed");
+        return;
+    }
+
+    let ok = unsafe {
+        WriteProcessMemory(
+            hproc,
+            remote_buf,
+            path_bytes.as_ptr() as *const _,
+            path_bytes.len(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        crate::log::msg("inject_shim: WriteProcessMemory failed");
+        unsafe { VirtualFreeEx(hproc, remote_buf, 0, MEM_RELEASE) };
+        return;
+    }
+
+    // Resolve LoadLibraryA in this process (same address in target due to ASLR
+    // not applying on Windows XP / Wine x86 for system DLLs).
+    let k32 = unsafe { GetModuleHandleA(c"kernel32.dll".as_ptr() as *const u8) };
+    let load_lib = unsafe { GetProcAddress(k32, c"LoadLibraryA".as_ptr() as *const u8) };
+    if load_lib.is_none() {
+        crate::log::msg("inject_shim: GetProcAddress(LoadLibraryA) failed");
+        unsafe { VirtualFreeEx(hproc, remote_buf, 0, MEM_RELEASE) };
+        return;
+    }
+
+    let thread_start: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32 =
+        unsafe { std::mem::transmute(load_lib) };
+
+    let h_thread = unsafe {
+        CreateRemoteThread(
+            hproc,
+            std::ptr::null(),
+            0,
+            Some(thread_start),
+            remote_buf,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    if h_thread == 0 {
+        crate::log::msg("inject_shim: CreateRemoteThread failed");
+        unsafe { VirtualFreeEx(hproc, remote_buf, 0, MEM_RELEASE) };
+        return;
+    }
+
+    unsafe {
+        WaitForSingleObject(h_thread as usize as HANDLE, INFINITE);
+        windows_sys::Win32::Foundation::CloseHandle(h_thread as usize as HANDLE);
+        VirtualFreeEx(hproc, remote_buf, 0, MEM_RELEASE);
+    }
+    crate::log::msg("inject_shim: done");
 }
 
 // Read `len` bytes from `va` in target process into `dst`.

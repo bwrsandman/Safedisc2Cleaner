@@ -1,4 +1,4 @@
-#![cfg_attr(windows, windows_subsystem = "windows")]
+// Console-subsystem command-line utility.
 
 mod crypto;
 mod imports;
@@ -18,8 +18,6 @@ mod dump;
 #[cfg(windows)]
 mod file_write;
 #[cfg(windows)]
-mod gui;
-#[cfg(windows)]
 mod inject;
 #[cfg(windows)]
 mod inject_phase1;
@@ -29,6 +27,8 @@ mod log;
 mod patches_fn;
 #[cfg(windows)]
 mod proc_ctrl;
+#[cfg(windows)]
+mod secdrv_shim;
 #[cfg(windows)]
 mod state;
 #[cfg(windows)]
@@ -53,6 +53,7 @@ fn main() {
             "--trace-vfs"      => dump::set_flag_trace_vfs(true),
             "--trace-leaf"     => dump::set_flag_trace_leaf(true),
             "--taint-window"   => dump::set_flag_taint_window(true),
+            "--dump-tables"    => dump::set_flag_dump_tables(true),
             s if s.starts_with("--") => {
                 eprintln!("unknown flag: {s}");
             }
@@ -63,24 +64,46 @@ fn main() {
     }
 
     panda::mark(panda::Tag::ArgsParsed);
-    if let Some(path) = target {
-        headless_run(&path);
-    } else {
-        gui::run();
-    }
+    let Some(path) = target else {
+        usage();
+        std::process::exit(2);
+    };
+    run(&path);
     panda::mark(panda::Tag::CleanerExit);
+    // Exit code: 0 if a cleaned file was written, 1 otherwise.
+    if inject::succeeded() {
+        std::process::exit(0);
+    } else {
+        eprintln!("error: no cleaned file produced (see safedisc2cleaner-rust.log)");
+        std::process::exit(1);
+    }
 }
 
 #[cfg(windows)]
-fn headless_run(target_path: &str) {
+fn usage() {
+    eprintln!(
+        "Safedisc 2 Cleaner -- command-line unwrapper\n\
+         \n\
+         usage: safedisc2cleaner <target.exe|.dll> [flags]\n\
+         \n\
+         Writes SD2cleaned.exe / SD2cleaned.dll in the current directory.\n\
+         Run from a directory containing the target's runtime DLLs.\n\
+         \n\
+         flags:\n\
+         \x20 --dump-sd --dump-decryptor --dump-text --dump-tables\n\
+         \x20 --trace-eip --trace-cipher --trace-vfs --trace-leaf --taint-window"
+    );
+}
+
+#[cfg(windows)]
+fn run(target_path: &str) {
     use std::sync::Arc;
     use parking_lot::Mutex;
 
-    dump::set_headless(true);
     let state = Arc::new(Mutex::new(state::State::new()));
     {
         let mut st = state.lock();
-        st.ui_ver_a = 1;            // keep full file (matches GUI default "version A")
+        st.ui_ver_a = 1; // keep full file ("version A")
         let bytes = target_path.as_bytes();
         let n = bytes.len().min(254);
         st.sz_target_path[..n].copy_from_slice(&bytes[..n]);
@@ -91,22 +114,8 @@ fn headless_run(target_path: &str) {
 
 #[cfg(windows)]
 fn install_panic_hook() {
-    use std::ffi::CString;
-    use std::panic;
-    panic::set_hook(Box::new(|info| {
-        // Strip any interior NULs so CString::new can't fail on a panic message.
-        let raw = format!("Panic: {info}");
-        let msg = CString::new(raw.replace('\0', "?"))
-            .unwrap_or_else(|_| CString::new("Panic (unprintable)").unwrap());
-        unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxA(
-                0,
-                msg.as_ptr() as *const u8,
-                c"Safedisc 2 Cleaner -- crash".as_ptr() as *const u8,
-                windows_sys::Win32::UI::WindowsAndMessaging::MB_OK
-                    | windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
-            );
-        }
+    std::panic::set_hook(Box::new(|info| {
+        eprintln!("panic: {info}");
     }));
 }
 

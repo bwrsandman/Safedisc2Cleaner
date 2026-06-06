@@ -26,7 +26,6 @@ use crate::state::State;
 
 // ---- flags (set from main() based on CLI args) -----------------------------
 
-static HEADLESS:         AtomicBool = AtomicBool::new(false);
 static FLAG_DUMP_SD:     AtomicBool = AtomicBool::new(false);
 static FLAG_DUMP_DEC:    AtomicBool = AtomicBool::new(false);
 static FLAG_DUMP_TEXT:   AtomicBool = AtomicBool::new(false);
@@ -40,9 +39,8 @@ static FLAG_TRACE_LEAF:   AtomicBool = AtomicBool::new(false);
 /// OOM.  Aborts unwrap after the short window -- this is for cipher RE,
 /// not for producing a working SD2Cleaned.exe.
 static FLAG_TAINT_WINDOW: AtomicBool = AtomicBool::new(false);
+static FLAG_DUMP_TABLES: AtomicBool = AtomicBool::new(false);
 
-pub fn set_headless(b: bool)              { HEADLESS.store(b, Ordering::SeqCst); }
-pub fn is_headless() -> bool              { HEADLESS.load(Ordering::SeqCst) }
 pub fn set_flag_dump_sd(b: bool)          { FLAG_DUMP_SD.store(b, Ordering::SeqCst); }
 pub fn set_flag_dump_decryptor(b: bool)   { FLAG_DUMP_DEC.store(b, Ordering::SeqCst); }
 pub fn set_flag_dump_text(b: bool)        { FLAG_DUMP_TEXT.store(b, Ordering::SeqCst); }
@@ -52,6 +50,8 @@ pub fn set_flag_trace_vfs(b: bool)        { FLAG_TRACE_VFS.store(b, Ordering::Se
 pub fn set_flag_trace_leaf(b: bool)       { FLAG_TRACE_LEAF.store(b, Ordering::SeqCst); }
 pub fn set_flag_taint_window(b: bool)     { FLAG_TAINT_WINDOW.store(b, Ordering::SeqCst); }
 pub fn taint_window_enabled() -> bool     { FLAG_TAINT_WINDOW.load(Ordering::SeqCst) }
+pub fn set_flag_dump_tables(b: bool)      { FLAG_DUMP_TABLES.store(b, Ordering::SeqCst); }
+pub fn dump_tables_enabled() -> bool      { FLAG_DUMP_TABLES.load(Ordering::SeqCst) }
 pub fn enabled() -> bool                  { FLAG_DUMP_SD.load(Ordering::SeqCst) }
 pub fn decryptor_enabled() -> bool        { FLAG_DUMP_DEC.load(Ordering::SeqCst) }
 pub fn text_dump_enabled() -> bool        { FLAG_DUMP_TEXT.load(Ordering::SeqCst) }

@@ -15,7 +15,7 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::{data::*, gui::set_status_text, proc_ctrl::*, state::State};
+use crate::{data::*, log::set_status_text, proc_ctrl::*, state::State};
 
 fn r32s(s: &[u8], off: usize) -> u32 {
     u32::from_le_bytes(s[off..off + 4].try_into().unwrap())
@@ -51,7 +51,16 @@ unsafe fn wait_eip(state: &Arc<Mutex<State>>, target: u32) -> bool {
         let h = state.lock().l_004105b4 as usize as HANDLE;
         let mut ctx: CONTEXT = std::mem::zeroed();
         ctx.ContextFlags = CONTEXT_FLAGS;
-        if GetThreadContext(h, &mut ctx) == 0 { return false; }
+        if GetThreadContext(h, &mut ctx) == 0 {
+            let err = windows_sys::Win32::Foundation::GetLastError();
+            let ph = state.lock().process_info as usize as HANDLE;
+            let mut exit_code: u32 = 0;
+            let alive = windows_sys::Win32::System::Threading::GetExitCodeProcess(ph, &mut exit_code);
+            crate::log::msg(&format!(
+                "wait_eip: GetThreadContext failed err={:#x} proc_alive_call={} exit_code={:#x} (259=STILL_ACTIVE)",
+                err, alive, exit_code));
+            return false;
+        }
         if ctx.Eip == target {
             let mut st = state.lock();
             st.ctx_eip = ctx.Eip;
@@ -59,6 +68,9 @@ unsafe fn wait_eip(state: &Arc<Mutex<State>>, target: u32) -> bool {
             st.ctx_esp_area[0..4].copy_from_slice(&ctx.Esp.to_le_bytes());
             return true;
         }
+        // No-op unless the SD2_SHIM_BLOB path installed the built-in shim; then it
+        // catches SafeDisc's suspended cleanup child and injects the shim into it.
+        crate::secdrv_shim::poll_child();
         Sleep(100);
     }
 }
@@ -128,7 +140,6 @@ pub fn inject_sd205_dll(state: &Arc<Mutex<State>>) {
             return;
         }
         crate::log::msg("BP1 hit");
-        crate::panda::mark(crate::panda::Tag::SdBaseKnown);
         let (sd_base, bp2) = {
             let mut st = state.lock();
             let base = st.ctx_eax;
@@ -139,6 +150,8 @@ pub fn inject_sd205_dll(state: &Arc<Mutex<State>>) {
             st.cur_bp_va = bp2;
             (base, bp2)
         };
+        // Emit AFTER assignment so the plugin sees sd_base in ebx.
+        crate::panda::mark_with(crate::panda::Tag::SdBaseKnown, sd_base, 0);
         crate::log::hex("safedisc_base (ctx_eax)", sd_base);
         crate::log::hex("BP2 addr (sd_base+0x19CD)", bp2);
 
@@ -339,6 +352,25 @@ pub fn inject_sd205_dll(state: &Arc<Mutex<State>>) {
 
         // Phase 0f: post-decrypt table snapshot (after bulk decrypt finished).
         crate::dump::snapshot_tables_post(state);
+
+        // Full SafeDisc loader dump (env-gated) -- target's loader is fully
+        // decrypted + resident here, so cold pages (e.g. the per-function
+        // decrypt routine) are now present.  Page-by-page so unmapped pages
+        // zero-fill instead of failing the whole read.
+        if std::env::var_os("SD2_DUMP_LOADER").is_some() {
+            let (h, base) = {
+                let st = state.lock();
+                (st.process_info as usize as HANDLE, st.safedisc_base)
+            };
+            let total = 0x80000usize;
+            let mut buf = vec![0u8; total];
+            for off in (0..total).step_by(0x1000) {
+                ReadProcessMemory(h, base.wrapping_add(off as u32) as *const _,
+                    buf[off..].as_mut_ptr() as *mut _, 0x1000, std::ptr::null_mut());
+            }
+            let _ = std::fs::write("loader_full.bin", &buf);
+            crate::log::msg(&format!("SD2_DUMP_LOADER: wrote loader_full.bin from {:#x}", base));
+        }
 
         // Phase 0c: target's .text is now SafeDisc-decrypted in memory.
         // Dump for offline cryptanalysis, then abort if any dump flag was set.

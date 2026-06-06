@@ -121,52 +121,59 @@ pub fn decrypt_imports_v1(
     walk_import_descs(file_data, fofs_dir, adj, |fd, desc, base_adj| {
         let name_rva = r32(fd, desc + 0x0C);
         let name_idx = name_rva.wrapping_sub(base_adj) as usize;
-        if is_kern_user(fd, name_idx) {
-            // Patch first IAT entry if zero
-            let iat_rva  = r32(fd, desc);
-            let iat_idx  = iat_rva.wrapping_sub(base_adj) as usize;
-            if iat_idx + 4 <= fd.len() && r32(fd, iat_idx) == 0 {
-                if export_idx < buf_api_export.len() {
-                    w32(fd, iat_idx, buf_api_export[export_idx]);
-                    export_idx += 1;
-                }
+        if !is_kern_user(fd, name_idx) {
+            return;
+        }
+        // asm di1_patch_iat: one export entry is consumed per KERN/USER DLL
+        // unconditionally (ebp advances before the first-thunk test).
+        let export_val = buf_api_export.get(export_idx).copied().unwrap_or(0);
+        export_idx += 1;
+        let iat_rva = r32(fd, desc);
+        let iat_idx = iat_rva.wrapping_sub(base_adj) as usize;
+        if iat_idx + 4 > fd.len() {
+            return;
+        }
+        // asm: if first thunk already nonzero, jump to di1_dll_next -- the whole
+        // DLL's thunks are left undecrypted.
+        if r32(fd, iat_idx) != 0 {
+            return;
+        }
+        w32(fd, iat_idx, export_val);
+        // XOR-decrypt the thunk names in the IAT
+        let mut p = iat_idx;
+        loop {
+            if p + 4 > fd.len() {
+                break;
             }
-            // XOR-decrypt the thunk names in the IAT
-            let mut p = iat_idx;
+            let thunk = r32(fd, p);
+            if thunk == 0 {
+                break;
+            }
+            let decrypted = thunk ^ buf_proc_mem_dw0_val;
+            w32(fd, p, decrypted);
+            p += 4;
+            let name_p = decrypted.wrapping_sub(base_adj) as usize;
+            if name_p + 2 > fd.len() {
+                break;
+            }
+            // zero the hint word
+            fd[name_p] = 0;
+            fd[name_p + 1] = 0;
+            // decrypt the name bytes using key_byte chain
+            let mut q = name_p + 2;
+            let mut k = key_byte;
             loop {
-                if p + 4 > fd.len() {
+                if q >= fd.len() {
                     break;
                 }
-                let thunk = r32(fd, p);
-                if thunk == 0 {
+                let b = fd[q];
+                let c = b ^ k;
+                fd[q] = c;
+                if c == 0 {
                     break;
                 }
-                let decrypted = thunk ^ buf_proc_mem_dw0_val;
-                w32(fd, p, decrypted);
-                p += 4;
-                let name_p = decrypted.wrapping_sub(base_adj) as usize;
-                if name_p + 2 > fd.len() {
-                    break;
-                }
-                // zero the hint word
-                fd[name_p] = 0;
-                fd[name_p + 1] = 0;
-                // decrypt the name bytes using key_byte chain
-                let mut q = name_p + 2;
-                let mut k = key_byte;
-                loop {
-                    if q >= fd.len() {
-                        break;
-                    }
-                    let b = fd[q];
-                    let c = b ^ k;
-                    fd[q] = c;
-                    if c == 0 {
-                        break;
-                    }
-                    k = b; // next key = original ciphertext byte
-                    q += 1;
-                }
+                k = b; // next key = original ciphertext byte
+                q += 1;
             }
         }
     });
@@ -849,6 +856,30 @@ pub fn fix_calls_v1(
     buf_256d4: &[u32],
     buf_256f0: &[u32],
 ) {
+    // fc1 gate: accept when (offset + buf_proc_mem) % 4 < 3.
+    fix_calls_fixedrange_inner(
+        section_hdrs, num_sections, file_data, image_base, buf_proc_mem_dw0,
+        buf_256b4, buf_256b8, buf_256d4, buf_256f0,
+        |off| off.wrapping_add(buf_proc_mem_dw0) % 4 < 3,
+    );
+}
+
+/// Shared body for the fixed-range remap family (fc1 + fc2).  Scans for FF15
+/// sites and remaps the operand into the kernel32/user32 IAT bounds recorded in
+/// buf_256b4/b8 and buf_256d4/f0.  `accept` gates each FF15 (fc1: arithmetic
+/// remainder test; fc2: SafeDisc shellcode -- offline approximated as accept-all).
+fn fix_calls_fixedrange_inner(
+    section_hdrs: &[u8],
+    num_sections: u32,
+    file_data: &mut [u8],
+    image_base: u32,
+    buf_proc_mem_dw0: u32,
+    buf_256b4: &[u32],
+    buf_256b8: &[u32],
+    buf_256d4: &[u32],
+    buf_256f0: &[u32],
+    mut accept: impl FnMut(u32) -> bool,
+) {
     let scan_count = (num_sections as usize).saturating_sub(2);
 
     for sec_i in 0..scan_count {
@@ -877,10 +908,7 @@ pub fn fix_calls_v1(
             }
 
             let offset = (pos as u32).wrapping_sub(sd_imports_ptr);
-            // Asm: cmp eax, 3; sbb eax, eax; neg eax; cmp eax, 1; jnz fc1_b
-            // Accept when (offset + dw0) % 4 < 3.
-            let rem4 = offset.wrapping_add(buf_proc_mem_dw0) % 4;
-            if rem4 >= 3 {
+            if !accept(offset) {
                 pos += 1;
                 continue;
             }
@@ -930,6 +958,17 @@ pub fn fix_calls_v1(
     }
 }
 
+/// Retry-loop accept condition for the bitmap remap family (fc3/fc4/fc5).
+/// fc3: accept when bitmap byte==0, the bit is set, or adj_idx==0.
+/// fc4: accept when bitmap byte==0 or the bit is set (no adj_idx==0 shortcut).
+/// fc5: accept ONLY when the bit is set (no byte==0, no adj_idx==0).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AcceptMode {
+    Fc3ByteZeroOrBitOrAdjZero,
+    Fc4ByteZeroOrBit,
+    Fc5BitOnly,
+}
+
 /// Pure-function fix_calls_redirect WITHOUT shellcode validation.  Patches every
 /// FF15 whose operand falls inside an `import_lo_rvas..import_hi_rvas` range.
 /// Used by tests + non-Windows builds.  Windows builds use the variant with
@@ -945,11 +984,15 @@ fn fix_calls_redirect(
     buf_import_rvas: &[u32],
     import_lo_rvas: &[u32],
     import_hi_rvas: &[u32],
+    selector_const: usize,
+    gate: bool,
+    accept_mode: AcceptMode,
 ) {
     fix_calls_redirect_inner(
         section_hdrs, num_sections, file_data, image_base,
         dw_import_misc, sd_data_rva, buf_proc_mem_dw0,
         buf_import_rvas, import_lo_rvas, import_hi_rvas,
+        selector_const, gate, accept_mode,
         |_offset| true,   // no validation: accept every FF15
     );
 }
@@ -965,15 +1008,19 @@ pub(crate) fn fix_calls_redirect_inner(
     buf_import_rvas: &[u32],
     import_lo_rvas: &[u32],
     import_hi_rvas: &[u32],
+    selector_const: usize,
+    gate: bool,
+    accept_mode: AcceptMode,
     mut validate: impl FnMut(u32) -> bool,
 ) {
     // Build section_map[0..64]: index `i` recorded iff bit-0 of byte at
-    // (dw_import_misc + sd_data_rva)[i*6 + 2] is set.
+    // (dw_import_misc + sd_data_rva)[i*6 + selector_const] is set.
+    // selector_const = 2 for fc3/fc5 (byte 6i+2), 6 for fc4 (byte 6i+6).
     let mut section_map = [0u32; 64];
     let mut map_idx = 0usize;
     let sel_fofs = (dw_import_misc as usize).wrapping_add(sd_data_rva as usize);
     for i in 0..0x40u32 {
-        let off = sel_fofs + (i as usize) * 6 + 2;
+        let off = sel_fofs + (i as usize) * 6 + selector_const;
         if off >= file_data.len() {
             break;
         }
@@ -1052,14 +1099,26 @@ pub(crate) fn fix_calls_redirect_inner(
 
             let initial_idx = (target_rva.wrapping_sub(import_lo_rvas[s])) / 4;
 
+            let slot_in_map = section_map.get(s).copied().unwrap_or(0) as usize;
+            let bitmap_rva  = buf_import_rvas.get(slot_in_map).copied().unwrap_or(0);
+            let bitmap_fofs = (bitmap_rva as usize).wrapping_add(sd_data_rva as usize);
+
+            // fc4/fc5 gate: skip the FF15 entirely unless check_bit_table says the
+            // initial slot's bit is set (asm `call check_bit_table; jz skip`).
+            if gate {
+                let bb = (initial_idx / 8) as usize;
+                let bmask = 1u8 << (initial_idx & 7);
+                let bv = file_data.get(bitmap_fofs + bb).copied().unwrap_or(0);
+                if bv & bmask == 0 {
+                    pos += 1;
+                    continue;
+                }
+            }
+
             // rem is computed once per FF15 (offset + buf_proc_mem invariant in
             // the inner retry loop).
             let mix = offset.wrapping_add(buf_proc_mem_dw0);
             let rem = mix % count;
-
-            let slot_in_map = section_map.get(s).copied().unwrap_or(0) as usize;
-            let bitmap_rva  = buf_import_rvas.get(slot_in_map).copied().unwrap_or(0);
-            let bitmap_fofs = (bitmap_rva as usize).wrapping_add(sd_data_rva as usize);
 
             // ASM retry loop (fc3_g): adj_idx = (candidate - rem + count) % count.
             // Accept when bitmap byte == 0, bitmap bit at adj_idx is SET, or
@@ -1078,10 +1137,15 @@ pub(crate) fn fix_calls_redirect_inner(
                 let bit_mask = 1u8 << (adj_idx & 7);
                 let bp = bitmap_fofs + bit_byte;
                 let byte_val = file_data.get(bp).copied().unwrap_or(0);
-                if byte_val == 0 || (byte_val & bit_mask) != 0 {
+                let primary = match accept_mode {
+                    AcceptMode::Fc5BitOnly => (byte_val & bit_mask) != 0,
+                    _ => byte_val == 0 || (byte_val & bit_mask) != 0,
+                };
+                if primary {
                     break;
                 }
-                if adj_idx == 0 {
+                // Only fc3 has the extra adj_idx==0 early-out.
+                if accept_mode == AcceptMode::Fc3ByteZeroOrBitOrAdjZero && adj_idx == 0 {
                     break;
                 }
                 candidate = adj_idx;
@@ -1097,21 +1161,26 @@ pub(crate) fn fix_calls_redirect_inner(
     }
 }
 
+/// fc2: same fixed-range remap as fc1, but the per-FF15 gate is a SafeDisc
+/// validation shellcode (buf_key_data+0x115) instead of fc1's arithmetic test.
+/// The shellcode cannot run offline, so the pure-function path accepts every
+/// FF15 (matching how the bitmap family stubs its shellcode validate).
 pub fn fix_calls_v2(
     section_hdrs: &[u8],
     num_sections: u32,
     file_data: &mut [u8],
     image_base: u32,
-    dw_import_misc: u32,
-    sd_data_rva: u32,
     buf_proc_mem_dw0: u32,
-    buf_import_rvas: &[u32],
-    import_lo_rvas: &[u32],
-    import_hi_rvas: &[u32],
+    buf_256b4: &[u32],
+    buf_256b8: &[u32],
+    buf_256d4: &[u32],
+    buf_256f0: &[u32],
 ) {
-    fix_calls_redirect(section_hdrs, num_sections, file_data, image_base,
-                       dw_import_misc, sd_data_rva, buf_proc_mem_dw0,
-                       buf_import_rvas, import_lo_rvas, import_hi_rvas);
+    fix_calls_fixedrange_inner(
+        section_hdrs, num_sections, file_data, image_base, buf_proc_mem_dw0,
+        buf_256b4, buf_256b8, buf_256d4, buf_256f0,
+        |_off| true,
+    );
 }
 
 pub fn fix_calls_v3(
@@ -1128,7 +1197,8 @@ pub fn fix_calls_v3(
 ) {
     fix_calls_redirect(section_hdrs, num_sections, file_data, image_base,
                        dw_import_misc, sd_data_rva, buf_proc_mem_dw0,
-                       buf_import_rvas, import_lo_rvas, import_hi_rvas);
+                       buf_import_rvas, import_lo_rvas, import_hi_rvas,
+                       2, false, AcceptMode::Fc3ByteZeroOrBitOrAdjZero);
 }
 
 pub fn fix_calls_v4(
@@ -1145,7 +1215,8 @@ pub fn fix_calls_v4(
 ) {
     fix_calls_redirect(section_hdrs, num_sections, file_data, image_base,
                        dw_import_misc, sd_data_rva, buf_proc_mem_dw0,
-                       buf_import_rvas, import_lo_rvas, import_hi_rvas);
+                       buf_import_rvas, import_lo_rvas, import_hi_rvas,
+                       6, true, AcceptMode::Fc4ByteZeroOrBit);
 }
 
 pub fn fix_calls_v5(
@@ -1162,7 +1233,8 @@ pub fn fix_calls_v5(
 ) {
     fix_calls_redirect(section_hdrs, num_sections, file_data, image_base,
                        dw_import_misc, sd_data_rva, buf_proc_mem_dw0,
-                       buf_import_rvas, import_lo_rvas, import_hi_rvas);
+                       buf_import_rvas, import_lo_rvas, import_hi_rvas,
+                       2, true, AcceptMode::Fc5BitOnly);
 }
 
 // ---- Windows stateful wrappers ----------------------------------------------
@@ -1444,8 +1516,31 @@ use parking_lot::Mutex;
         v2 % 4 < 2
     }
 
+    /// fc2 Windows wrapper: fixed-range remap (like fc1) gated by the SafeDisc
+    /// validation shellcode at buf_key_data+0x115.
+    pub fn fix_calls_v2(state: &Arc<Mutex<State>>) {
+        let (sec, n, image_base, dw0, b4, b8, d4, f0, buf_key_data) = {
+            let st = state.lock();
+            let ns = st.num_sections as usize;
+            let so = st.section_hdrs_off as usize;
+            let sec: Vec<u8> = st.lp_file_data[so..so + ns * 0x28].to_vec();
+            let bkd: Vec<u8> = st.buf_key_data.to_vec();
+            (sec, st.num_sections, st.image_base,
+             u32::from_le_bytes(st.buf_proc_mem[0..4].try_into().unwrap()),
+             st.buf_256b4, st.buf_256b8, st.buf_256d4, st.buf_256f0, bkd)
+        };
+        let exec_buf = ensure_validator(&buf_key_data) as *const u8;
+        let mut st = state.lock();
+        let fsz = st.file_size as usize;
+        let fd = &mut st.lp_file_data[..fsz];
+        super::fix_calls_fixedrange_inner(
+            &sec, n, fd, image_base, dw0, &b4, &b8, &d4, &f0,
+            |offset| unsafe { sd_validate_ff15(exec_buf, offset) },
+        );
+    }
+
     macro_rules! fix_calls_win {
-        ($name:ident, $inner:ident) => {
+        ($name:ident, $sel:expr, $gate:expr, $accept:expr) => {
             pub fn $name(state: &Arc<Mutex<State>>) {
                 let (sec, n, image_base, dw_imp_misc, sd_data_rva,
                      dw0, buf_imp_rvas, lo, hi, buf_key_data) = {
@@ -1491,6 +1586,7 @@ use parking_lot::Mutex;
                         &sec, n, fd, image_base,
                         dw_imp_misc, sd_data_rva, dw0,
                         &buf_imp_rvas, &lo, &hi,
+                        $sel, $gate, $accept,
                         |offset| {
                             seen_ff15 += 1;
                             let ok = unsafe { sd_validate_ff15(exec_buf, offset) };
@@ -1501,15 +1597,13 @@ use parking_lot::Mutex;
                 }
                 crate::log::msg(&format!(
                     "fix_calls: seen={} accepted={}", seen_ff15, accepted));
-                let _ = stringify!($inner);
             }
         };
     }
 
-    fix_calls_win!(fix_calls_v2, fix_calls_v2);
-    fix_calls_win!(fix_calls_v3, fix_calls_v3);
-    fix_calls_win!(fix_calls_v4, fix_calls_v4);
-    fix_calls_win!(fix_calls_v5, fix_calls_v5);
+    fix_calls_win!(fix_calls_v3, 2, false, super::AcceptMode::Fc3ByteZeroOrBitOrAdjZero);
+    fix_calls_win!(fix_calls_v4, 6, true,  super::AcceptMode::Fc4ByteZeroOrBit);
+    fix_calls_win!(fix_calls_v5, 2, true,  super::AcceptMode::Fc5BitOnly);
 }
 
 #[cfg(test)]
@@ -1696,8 +1790,8 @@ mod tests {
         write_u32(&mut f, 0x50 + 0x14, 0x600);
         let expected = hex(&f[..0x40]);
         let mut fc = f.clone();
-        fix_calls_v2(&f, 3, &mut fc, 0, 0, 0, 0,
-                     &[0u32; 256], &[0u32; 16], &[0u32; 16]);
+        fix_calls_v2(&f, 3, &mut fc, 0, 0x12345678,
+                     &[0u32; 7], &[0u32; 7], &[0u32; 7], &[0u32; 7]);
         assert_eq!(hex(&fc[..0x40]), expected);
     }
 

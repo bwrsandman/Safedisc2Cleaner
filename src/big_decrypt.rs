@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use parking_lot::Mutex;
 
-use crate::{data::*, gui::set_status_text, proc_ctrl::*, state::State};
+use crate::{data::*, log::set_status_text, proc_ctrl::*, state::State};
 
 // ---- inject_sd211 -----------------------------------------------------------
 // SD 2.1.1 EXE: two-stage breakpoint sequence.
@@ -1124,11 +1124,9 @@ unsafe fn sd260_magic_lookup(st: &mut State) {
 }
 
 unsafe fn do_nocd_path(state: &Arc<Mutex<State>>, _sd_base: u32, proc_ep: u32, _bp3: u32) {
-    use crate::gui::get_h_wnd_main;
     use windows_sys::Win32::{
         Foundation::CloseHandle,
         Storage::FileSystem::{CreateFileA, WriteFile, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL},
-        UI::WindowsAndMessaging::{MessageBoxA, MB_OK},
     };
 
     // Wait for process to reach proc_ep (NoCD path)
@@ -1199,12 +1197,8 @@ unsafe fn do_nocd_path(state: &Arc<Mutex<State>>, _sd_base: u32, proc_ep: u32, _
         CloseHandle(h);
     }
     set_status_text(c"Done!");
-    MessageBoxA(
-        get_h_wnd_main(),
-        c"*_NoCD_Loader.exe created. Please test it!".as_ptr() as *const u8,
-        c"Woohoo".as_ptr() as *const u8,
-        MB_OK,
-    );
+    crate::inject::mark_success();
+    println!("ok: wrote *_NoCD_Loader.exe");
 }
 
 unsafe fn do_finalize_sd260(state: &Arc<Mutex<State>>, sd_base: u32, proc_ep: u32, bp3: u32) {

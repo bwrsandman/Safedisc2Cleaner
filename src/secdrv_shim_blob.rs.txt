@@ -1,0 +1,268 @@
+//! Freestanding secdrv user-mode shim, compiled to a position-independent code
+//! blob and injected into the target by the cleaner. No imports, no statics, no
+//! string literals, no intrinsics -> the emitted .text has zero relocations and
+//! runs correctly at any address. Runtime addresses (the trampolines that re-enter
+//! the original APIs) are sentinel constants the cleaner find-and-replaces.
+//!
+//! Logic distilled from RibShark/SafeDiscShim (secdrv_ioctl.cpp).
+#![no_std]
+#![allow(clippy::missing_safety_doc)]
+
+use core::panic::PanicInfo;
+
+#[panic_handler]
+fn ph(_: &PanicInfo) -> ! {
+    loop {}
+}
+
+// Sentinels patched at install time (unique 32-bit immediates, find-and-replace).
+// Avoid 0xCC.. values: inter-function padding is 0xCC.
+const TRAMP_CFA: usize = 0xAAAA_AAAA; // trampoline -> original CreateFileA
+const TRAMP_NDIO: usize = 0xBBBB_BBBB; // trampoline -> original NtDeviceIoControlFile
+const TRAMP_CPA: usize = 0x11AA_22BB; // trampoline -> original CreateProcessA
+const TRAMP_CPW: usize = 0x33CC_44DD; // trampoline -> original CreateProcessW
+const MAILBOX: usize = 0x55EE_66FF; // -> u32[4]: flag, child_pid, child_tid, caller_wanted_suspended
+
+// CreateProcess hook: force the child suspended and post its PID/TID to the mailbox
+// so the (full-Win32) cleaner can inject the shim into the child before it runs.
+#[inline(always)]
+unsafe fn cp_common(
+    tramp: usize, app: *const u8, cmd: *mut u8, pa: *const u8, ta: *const u8,
+    inherit: i32, flags: u32, env: *const u8, dir: *const u8, si: *const u8, pi: *mut u8,
+) -> i32 {
+    let orig: CpFn = core::mem::transmute(tramp);
+    let r = orig(app, cmd, pa, ta, inherit, flags | 0x4 /* CREATE_SUSPENDED */, env, dir, si, pi);
+    if r != 0 && !pi.is_null() {
+        // PROCESS_INFORMATION: hProcess@0, hThread@4, dwProcessId@8, dwThreadId@12
+        let pid = r32(pi as *const u8, 8);
+        let tid = r32(pi as *const u8, 12);
+        // black_box keeps the mailbox base in a register so the +4/+8/+12 writes
+        // use [reg+disp]; otherwise the compiler folds them into separate absolute
+        // constants and the installer's single-dword patch misses them.
+        let mb = core::hint::black_box(MAILBOX) as *mut u32;
+        core::ptr::write_unaligned(mb.add(1), pid);
+        core::ptr::write_unaligned(mb.add(2), tid);
+        core::ptr::write_unaligned(mb.add(3), (flags & 0x4 != 0) as u32);
+        core::ptr::write_unaligned(mb, 1); // signal last
+    }
+    r
+}
+
+type CpFn = unsafe extern "system" fn(
+    *const u8, *mut u8, *const u8, *const u8, i32, u32, *const u8, *const u8, *const u8, *mut u8,
+) -> i32;
+
+#[no_mangle]
+pub unsafe extern "system" fn cpa_hook(
+    app: *const u8, cmd: *mut u8, pa: *const u8, ta: *const u8, inherit: i32, flags: u32,
+    env: *const u8, dir: *const u8, si: *const u8, pi: *mut u8,
+) -> i32 {
+    cp_common(TRAMP_CPA, app, cmd, pa, ta, inherit, flags, env, dir, si, pi)
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn cpw_hook(
+    app: *const u8, cmd: *mut u8, pa: *const u8, ta: *const u8, inherit: i32, flags: u32,
+    env: *const u8, dir: *const u8, si: *const u8, pi: *mut u8,
+) -> i32 {
+    cp_common(TRAMP_CPW, app, cmd, pa, ta, inherit, flags, env, dir, si, pi)
+}
+
+const SECDRV_IOCTL: u32 = 0xEF00_2407;
+
+#[inline(always)]
+unsafe fn w32(p: *mut u8, off: usize, v: u32) {
+    core::ptr::write_unaligned(p.add(off) as *mut u32, v);
+}
+#[inline(always)]
+unsafe fn r32(p: *const u8, off: usize) -> u32 {
+    core::ptr::read_unaligned(p.add(off) as *const u32)
+}
+
+type CfaFn = unsafe extern "system" fn(
+    *const u8, u32, u32, *const u8, u32, u32, *const u8,
+) -> isize;
+type NdioFn = unsafe extern "system" fn(
+    isize, isize, *const u8, *const u8, *mut u8, u32, *const u8, u32, *mut u8, u32,
+) -> i32;
+
+/// Hook for kernel32!CreateFileA. Redirects any device-namespace open ("\\.\...")
+/// to the null device so SafeDisc's secdrv open succeeds; everything else passes
+/// through to the original.
+#[no_mangle]
+pub unsafe extern "system" fn cfa_hook(
+    name: *const u8,
+    acc: u32,
+    share: u32,
+    sa: *const u8,
+    disp: u32,
+    flags: u32,
+    tmpl: *const u8,
+) -> isize {
+    let orig: CfaFn = core::mem::transmute(TRAMP_CFA);
+    if !name.is_null() && r32(name, 0) == 0x5C2E_5C5C {
+        // "\\.\"
+        let nul = [b'N', b'U', b'L', 0u8];
+        return orig(nul.as_ptr(), 0x8000_0000, 1, core::ptr::null(), 2, 0x80, core::ptr::null());
+    }
+    orig(name, acc, share, sa, disp, flags, tmpl)
+}
+
+// ---- in-target patch applier ------------------------------------------------
+// Cross-process WriteProcessMemory to a shared system-DLL code page does not reach
+// the target's executing view under Wine. So the cleaner writes the blob/trampolines
+// into fresh memory (which executes fine) but the entry-point detours are applied
+// from *inside* the target by running `apply_patches` on a remote thread: in-process
+// VirtualProtect + copy is COW-safe. Everything it needs is in the param block, so
+// the code stays position-independent with no sentinels.
+#[repr(C)]
+pub struct Patch {
+    addr: u32,
+    len: u32,
+    bytes: [u8; 8],
+}
+#[repr(C)]
+pub struct PatchParam {
+    virtual_protect: usize,
+    flush_icache: usize,
+    count: u32,
+    patches: [Patch; 8],
+}
+type VpFn = unsafe extern "system" fn(*mut u8, usize, u32, *mut u32) -> i32;
+type FlFn = unsafe extern "system" fn(isize, *const u8, usize) -> i32;
+
+#[no_mangle]
+pub unsafe extern "system" fn apply_patches(param: *const PatchParam) -> u32 {
+    let vp: VpFn = core::mem::transmute((*param).virtual_protect);
+    let fl: FlFn = core::mem::transmute((*param).flush_icache);
+    let n = (*param).count;
+    let base = core::ptr::addr_of!((*param).patches) as *const Patch;
+    let mut i = 0u32;
+    while i < n {
+        let pat = base.add(i as usize);
+        let addr = (*pat).addr;
+        let len = (*pat).len;
+        let mut old = 0u32;
+        vp(addr as *mut u8, len as usize, 0x40 /* PAGE_EXECUTE_READWRITE */, &mut old);
+        let mut j = 0u32;
+        while j < len {
+            let b = *((*pat).bytes.as_ptr().add(j as usize));
+            core::ptr::write_unaligned((addr + j) as *mut u8, b);
+            j += 1;
+        }
+        fl(-1isize, addr as *const u8, len as usize); // FlushInstructionCache(current, ...)
+        i += 1;
+    }
+    0
+}
+
+/// Hook for ntdll!NtLoadDriver. SafeDisc tries to load `secdrv` before opening it;
+/// Wine cannot load a kernel driver and returns an error, so SafeDisc aborts before
+/// reaching the device. Report success so it proceeds to the (hooked) device path.
+#[no_mangle]
+pub unsafe extern "system" fn ndld_hook(_service: *const u8) -> i32 {
+    0 // STATUS_SUCCESS
+}
+
+/// Hook for ntdll!NtDeviceIoControlFile. Synthesizes the secdrv driver's expected
+/// replies for control code 0xEF002407; all other I/O passes through.
+#[no_mangle]
+pub unsafe extern "system" fn ndio_hook(
+    file: isize,
+    event: isize,
+    apc: *const u8,
+    apcctx: *const u8,
+    iosb: *mut u8,
+    code: u32,
+    inbuf: *const u8,
+    inlen: u32,
+    outbuf: *mut u8,
+    outlen: u32,
+) -> i32 {
+    let orig: NdioFn = core::mem::transmute(TRAMP_NDIO);
+    if code != SECDRV_IOCTL {
+        return orig(file, event, apc, apcctx, iosb, code, inbuf, inlen, outbuf, outlen);
+    }
+
+    // out version 4.3.86
+    w32(outbuf, 0, 4);
+    w32(outbuf, 4, 3);
+    w32(outbuf, 8, 86);
+
+    // if/else chain (not match) to keep the compiler from emitting an absolute
+    // jump table, which would introduce a relocation and break position independence.
+    let cmd = r32(inbuf, 0xC);
+    let ok = if cmd == 0x3C {
+        w32(outbuf, 0x40C, 4);
+        w32(outbuf, 0x410, 0x400);
+        true
+    } else if cmd == 0x3D {
+        w32(outbuf, 0x40C, 4);
+        w32(outbuf, 0x410, 0x2C8);
+        true
+    } else if cmd == 0x3E {
+        w32(outbuf, 0x40C, 4);
+        w32(outbuf, 0x410, 0x5278_D11B);
+        true
+    } else if cmd == 0x3F {
+        if outlen != 0xC18 || r32(inbuf, 0x414) > 0x60 {
+            false
+        } else {
+            w32(outbuf, 0x40C, 4);
+            w32(outbuf, 0x410, 0);
+            true
+        }
+    } else if cmd == 0x40 {
+        let e0 = r32(inbuf, 0x414);
+        let e1 = r32(inbuf, 0x418);
+        if outlen != 0xC18 || e0 == 0 || e1 == 0 {
+            false
+        } else {
+            w32(outbuf, 0x40C, 4);
+            w32(outbuf, 0x410, if e1 <= 0x80 { 0x5679_1283 } else { 0x587C_1284 });
+            true
+        }
+    } else if cmd == 0x41 {
+        if outlen != 0xC18 || (r32(inbuf, 0x414) & 0xFF) == 0 {
+            false
+        } else {
+            w32(outbuf, 0x40C, 4);
+            true
+        }
+    } else if cmd == 0x43 {
+        let e0 = r32(inbuf, 0x414);
+        let e1 = r32(inbuf, 0x418);
+        if e0 != 0x98A6_4100 || e1 > 7 || e1 == 4 {
+            false
+        } else {
+            w32(outbuf, 0x40C, 4);
+            w32(outbuf, 0x410, 0);
+            true
+        }
+    } else {
+        false // includes command 0x42
+    };
+
+    let _ = inlen;
+    if !ok {
+        core::ptr::write_unaligned(iosb as *mut u32, 0xC000_0001u32); // Status = STATUS_UNSUCCESSFUL
+        return 0xC000_0001u32 as i32;
+    }
+
+    // BuildVerificationData(out->VerificationData @ outbuf+0xC)
+    let tick = r32(0x7FFE_0320 as *const u8, 0);
+    w32(outbuf, 0xC, tick);
+    let mut cur: u32 = 0xF367_AC7F;
+    let mut i = 3usize;
+    while i > 0 {
+        cur = 0x3619_62E9u32.wrapping_sub(0x0D5A_CB1Bu32.wrapping_mul(cur));
+        w32(outbuf, 0xC + 4 * i, cur);
+        let v0 = r32(outbuf, 0xC) ^ cur;
+        w32(outbuf, 0xC, v0);
+        i -= 1;
+    }
+    // IO_STATUS_BLOCK: Status @ 0, Information @ 4
+    core::ptr::write_unaligned(iosb as *mut u32, 0); // STATUS_SUCCESS
+    core::ptr::write_unaligned((iosb as *mut u32).add(1), outlen);
+    0
+}
