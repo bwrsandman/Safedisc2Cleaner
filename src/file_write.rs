@@ -391,9 +391,12 @@ pub fn inject_sd205_dll(state: &Arc<Mutex<State>>) {
             let h = st.process_info as usize as HANDLE;
             let sd_base_v = st.safedisc_base;
 
-            // Read buf_proc_mem from dw_bec
+            // Read buf_proc_mem from dw_bec -- this is the live TEA-32 key.
             let dw_bec = st.dw_bec;
             ReadProcessMemory(h, dw_bec as *const _, st.buf_proc_mem.as_mut_ptr() as *mut _, 0x10, std::ptr::null_mut());
+            if crate::dump::dump_key_enabled() {
+                crate::dump::dump_key(&st.buf_proc_mem[..16]);
+            }
 
             // Read buf_key_data from sd_base+0x1BDBE
             ReadProcessMemory(h, sd_base_v.wrapping_add(0x1BDBE) as *const _, st.buf_key_data.as_mut_ptr() as *mut _, 0x22A, std::ptr::null_mut());

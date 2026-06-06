@@ -40,6 +40,22 @@ static FLAG_TRACE_LEAF:   AtomicBool = AtomicBool::new(false);
 /// not for producing a working SD2Cleaned.exe.
 static FLAG_TAINT_WINDOW: AtomicBool = AtomicBool::new(false);
 static FLAG_DUMP_TABLES: AtomicBool = AtomicBool::new(false);
+static FLAG_DUMP_KEY:    AtomicBool = AtomicBool::new(false);
+
+pub fn set_flag_dump_key(b: bool)         { FLAG_DUMP_KEY.store(b, Ordering::SeqCst); }
+pub fn dump_key_enabled() -> bool         { FLAG_DUMP_KEY.load(Ordering::SeqCst) }
+
+/// With --dump-key: print the 16-byte decryption key to stdout, then tear down
+/// the target tree and exit immediately -- before SafeDisc's child runs on and
+/// faults under Wine. "Get the key and stop" mode; no rebuild.
+pub fn dump_key(key: &[u8]) -> ! {
+    use std::io::Write;
+    let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+    println!("key (TEA, 16 bytes): {hex}");
+    let _ = std::io::stdout().flush();
+    crate::proc_ctrl::kill_job();
+    std::process::exit(0);
+}
 
 pub fn set_flag_dump_sd(b: bool)          { FLAG_DUMP_SD.store(b, Ordering::SeqCst); }
 pub fn set_flag_dump_decryptor(b: bool)   { FLAG_DUMP_DEC.store(b, Ordering::SeqCst); }

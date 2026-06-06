@@ -45,6 +45,8 @@ fn main() {
     let mut target: Option<String> = None;
     for a in &args[1..] {
         match a.as_str() {
+            "--verbose" | "-v" => log::set_verbose(true),
+            "--dump-key"       => dump::set_flag_dump_key(true),
             "--dump-sd"        => dump::set_flag_dump_sd(true),
             "--dump-decryptor" => dump::set_flag_dump_decryptor(true),
             "--dump-text"      => dump::set_flag_dump_text(true),
@@ -90,6 +92,8 @@ fn usage() {
          Run from a directory containing the target's runtime DLLs.\n\
          \n\
          flags:\n\
+         \x20 -v, --verbose     print the diagnostic trace to stderr\n\
+         \x20 --dump-key        print the 16-byte TEA key to stdout, then stop (no rebuild)\n\
          \x20 --dump-sd --dump-decryptor --dump-text --dump-tables\n\
          \x20 --trace-eip --trace-cipher --trace-vfs --trace-leaf --taint-window"
     );

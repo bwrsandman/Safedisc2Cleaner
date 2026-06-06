@@ -1138,6 +1138,9 @@ pub fn inject_sd205_exe(state: &Arc<Mutex<State>>) {
             crate::pe::decrypt_key_block(&mut tgt, &src_dwords);
             // Write decrypted block back to sd_base+0x500F0
             let key_bytes: Vec<u8> = tgt.iter().flat_map(|v| v.to_le_bytes()).collect();
+            if crate::dump::dump_key_enabled() {
+                crate::dump::dump_key(&key_bytes);
+            }
             let dst_va = sd_base.wrapping_add(0x500F0);
             WriteProcessMemory(rh, dst_va as *const _, key_bytes.as_ptr() as *const _, 0x10, std::ptr::null_mut());
 
