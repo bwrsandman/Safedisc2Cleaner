@@ -85,7 +85,14 @@ fn jmp_rel32(at: u32, dest: u32) -> [u8; 5] {
 }
 
 /// Install the shim into a (suspended) process. Returns true on success.
-pub unsafe fn install(h_process: HANDLE) -> bool {
+///
+/// `full` = hook the secdrv path (CreateFileA + NtDeviceIoControlFile) as well as
+/// CreateProcessA/W. SafeDisc 2.30.033's anti-debug, run in the MAIN exe, detects
+/// hooks on its secdrv functions ("debugger detected"). SafeDiscShim works because
+/// it never hooks the main exe -- only the cleanup child (~ef7194.tmp) where secdrv
+/// actually runs. So: parent gets `full=false` (CreateProcess only, just to catch +
+/// suspend the child); the child gets `full=true` (the real secdrv shim).
+pub unsafe fn install(h_process: HANDLE, full: bool) -> bool {
     // CREATE_SUSPENDED: main thread hasn't run, kernel32 isn't mapped yet. A
     // throwaway remote `ret` thread triggers loader-init, mapping kernel32.
     force_loader_init(h_process);
@@ -105,7 +112,7 @@ pub unsafe fn install(h_process: HANDLE) -> bool {
     let ndld = resolve(c"ntdll.dll".as_ptr() as _, c"NtLoadDriver".as_ptr() as _);
 
     // Read original prologues (for trampolines) and sanity-check them.
-    let mut o_cfa = [0u8; 5];
+    let mut o_cfa = [0u8; 6]; // 6 bytes: CreateFileA may be an `FF 25 <abs32>` thunk
     let mut o_ndio = [0u8; 5];
     let mut o_cpa = [0u8; 5];
     let mut o_cpw = [0u8; 5];
@@ -114,7 +121,13 @@ pub unsafe fn install(h_process: HANDLE) -> bool {
         log("read target prologues failed");
         return false;
     }
-    if (o_cfa[0] != 0x8B && o_cfa[0] != 0xE9) || o_ndio[0] != 0xB8 {
+    crate::log::bytes("secdrv_shim: prologue CreateFileA", &o_cfa);
+    crate::log::bytes("secdrv_shim: prologue NtDeviceIoControlFile", &o_ndio);
+    // CreateFileA prologue shapes we handle: 0xFF 0x25 = `jmp [abs32]` import thunk
+    // (kernel32 -> KERNELBASE on Win10/11), 0x8B = hotpatch (`mov edi,edi`; XP/Wine),
+    // 0xE9 = jmp rel32. NtDeviceIoControlFile must be a `B8 <syscall#>` (clean 5-byte steal).
+    let cfa_ok = o_cfa[0] == 0x8B || o_cfa[0] == 0xE9 || (o_cfa[0] == 0xFF && o_cfa[1] == 0x25);
+    if !cfa_ok || o_ndio[0] != 0xB8 {
         log("unexpected prologue; skipping shim");
         return false;
     }
@@ -148,22 +161,46 @@ pub unsafe fn install(h_process: HANDLE) -> bool {
         t.extend_from_slice(&jmp_rel32(t_addr + 5, func + 5));
         write(h_process, t_addr, &t);
     };
-    write_tramp(tramp_cfa, &o_cfa, cfa);
+    // CreateFileA: for the `FF 25 <abs32>` import thunk, replay the whole 6-byte
+    // indirect jump as the trampoline (tail-jumps to the real CreateFileA, which
+    // returns to the hook's caller). The generic 5-byte-steal trampoline would
+    // corrupt this 6-byte instruction. Other prologues use the generic path.
+    if o_cfa[0] == 0xFF && o_cfa[1] == 0x25 {
+        write(h_process, tramp_cfa, &o_cfa);
+    } else {
+        let o_cfa5: [u8; 5] = o_cfa[..5].try_into().unwrap();
+        write_tramp(tramp_cfa, &o_cfa5, cfa);
+    }
     write_tramp(tramp_ndio, &o_ndio, ndio);
     write_tramp(tramp_cpa, &o_cpa, cpa);
     write_tramp(tramp_cpw, &o_cpw, cpw);
 
     // Entry detours, applied in-process by a remote thread (COW-safe).
-    let mut patches: Vec<(u32, u32)> = vec![
-        (cfa, OFF_CFA_HOOK), (ndio, OFF_NDIO_HOOK),
-        (cpa, OFF_CPA_HOOK), (cpw, OFF_CPW_HOOK),
-    ];
+    // Parent (full=false): CreateProcess only -- enough to catch+suspend the cleanup
+    // child, but NOT the secdrv functions the main-exe anti-debug checks.
+    let mut patches: Vec<(u32, u32)> = if full {
+        vec![
+            (cfa, OFF_CFA_HOOK), (ndio, OFF_NDIO_HOOK),
+            (cpa, OFF_CPA_HOOK), (cpw, OFF_CPW_HOOK),
+        ]
+    } else {
+        // Parent: CreateProcess is safe (no anti-debug trigger). CreateFileA /
+        // NtDeviceIoControlFile are opt-in for bisecting which one SafeDisc detects.
+        let mut p = vec![(cpa, OFF_CPA_HOOK), (cpw, OFF_CPW_HOOK)];
+        if std::env::var("SD2_PARENT_CFA").is_ok()  { p.push((cfa,  OFF_CFA_HOOK));  }
+        if std::env::var("SD2_PARENT_NDIO").is_ok() { p.push((ndio, OFF_NDIO_HOOK)); }
+        p
+    };
+    // SafeDiscShim (which runs B&W) does NOT hook NtLoadDriver. Hooking it is an
+    // extra detectable code modification, so leave it off unless SD2_HOOK_NDLD is set.
     let mut ndld_done = false;
-    if let Some(ndld) = ndld {
-        let mut p = [0u8; 1];
-        if read(h_process, ndld, &mut p) && p[0] == 0xB8 {
-            patches.push((ndld, OFF_NDLD_HOOK));
-            ndld_done = true;
+    if std::env::var("SD2_HOOK_NDLD").is_ok() {
+        if let Some(ndld) = ndld {
+            let mut p = [0u8; 1];
+            if read(h_process, ndld, &mut p) && p[0] == 0xB8 {
+                patches.push((ndld, OFF_NDLD_HOOK));
+                ndld_done = true;
+            }
         }
     }
     let vprotect = resolve(c"kernel32.dll".as_ptr() as _, c"VirtualProtect".as_ptr() as _).unwrap_or(0);
@@ -196,6 +233,12 @@ pub unsafe fn install(h_process: HANDLE) -> bool {
     MAILBOX_VA.store(mailbox, SeqCst);
     MAILBOX_PROC.store(h_process as usize, SeqCst);
     let _ = FlushInstructionCache; // (used inside the target via the param block)
+
+    // The IsDebuggerPresent code patch is an extra modification SafeDisc may detect;
+    // only apply the anti-debug neutralization if explicitly requested.
+    if std::env::var("SD2_ANTIDBG").is_ok() {
+        neutralize_antidebug(h_process);
+    }
 
     crate::log::msg(&format!(
         "secdrv_shim: installed CreateFileA={:#010x} Nt={:#010x} CreateProcessA={:#010x} NtLoadDriver={} region={:#010x} mailbox={:#010x}",
@@ -232,7 +275,7 @@ pub unsafe fn poll_child() {
     crate::log::msg(&format!("secdrv_shim: child spawned pid={pid:#x} tid={tid:#x} (suspended); shimming"));
     let child = OpenProcess(PROCESS_ALL_ACCESS, 0, pid);
     if child == 0 { log("OpenProcess(child) failed"); return; }
-    let ok = install(child); // also re-points MAILBOX_* at the child (follow the chain)
+    let ok = install(child, true); // child gets the FULL secdrv shim (re-points MAILBOX_* too)
     if !was_suspended {
         let th = OpenThread(THREAD_ALL_ACCESS, 0, tid);
         if th != 0 { ResumeThread(th); CloseHandle(th); }
@@ -240,6 +283,40 @@ pub unsafe fn poll_child() {
     crate::log::msg(&format!("secdrv_shim: child shim installed={ok}"));
     // Note: `child` handle is intentionally leaked for the run's duration so the
     // child stays openable; the OS reclaims it at cleaner exit.
+}
+
+/// Cheap, classic anti-debug neutralization in the target (no blob change):
+///   * PEB.BeingDebugged (PEB+0x02) = 0
+///   * PEB.NtGlobalFlag  (PEB+0x68) = 0  (heap debug-flag tell)
+///   * kernel32!IsDebuggerPresent -> `xor eax,eax; ret`
+/// SafeDisc 2.x consults these; harmless if already clean. Does NOT address
+/// code-checksum / API-hook detection (see notes in module docs).
+unsafe fn neutralize_antidebug(h_process: HANDLE) {
+    // PEB base via NtQueryInformationProcess(ProcessBasicInformation=0), called
+    // locally with the target handle. PROCESS_BASIC_INFORMATION (x86): u32[6],
+    // PebBaseAddress at index 1.
+    type NtQip = unsafe extern "system" fn(HANDLE, u32, *mut u8, u32, *mut u32) -> i32;
+    let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr() as _);
+    if let Some(p) = GetProcAddress(ntdll, c"NtQueryInformationProcess".as_ptr() as _) {
+        let f: NtQip = std::mem::transmute(p);
+        let mut pbi = [0u32; 6];
+        let status = f(h_process, 0, pbi.as_mut_ptr() as *mut u8, 24, std::ptr::null_mut());
+        if status == 0 && pbi[1] != 0 {
+            let peb = pbi[1];
+            let _ = write(h_process, peb + 0x02, &[0u8]);          // BeingDebugged
+            let _ = write(h_process, peb + 0x68, &0u32.to_le_bytes()); // NtGlobalFlag
+            crate::log::hex("secdrv_shim: target PEB", peb);
+        } else {
+            crate::log::msg("secdrv_shim: NtQueryInformationProcess(PBI) failed");
+        }
+    }
+    // kernel32!IsDebuggerPresent -> xor eax,eax; ret (same VA in target, like LoadLibraryA).
+    if let Some(idp) = resolve(c"kernel32.dll".as_ptr() as _, c"IsDebuggerPresent".as_ptr() as _) {
+        if write(h_process, idp, &[0x33u8, 0xC0, 0xC3]) {
+            FlushInstructionCache(h_process, idp as *const _, 3);
+        }
+    }
+    crate::log::msg("secdrv_shim: anti-debug neutralized (PEB + IsDebuggerPresent)");
 }
 
 // Run a one-shot remote thread whose entry is a single `ret` to force loader init.
