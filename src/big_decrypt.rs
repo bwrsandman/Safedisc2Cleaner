@@ -96,6 +96,18 @@ pub fn inject_sd230(state: &Arc<Mutex<State>>) {
         crate::log::msg("inject_sd230: start");
         if !spawn_target(state) { crate::inject::cleanup_and_reset(state); return; }
 
+        // Isolation test: shim is installed by spawn_target, but do NO cleaner
+        // instrumentation (no breakpoints at all). Resume and observe. If the
+        // "debugger detected" dialog still appears, the SHIM's API hooks are the
+        // trigger, not the cleaner's breakpoints.
+        if std::env::var("SD2_SPAWN_ONLY").is_ok() {
+            crate::log::msg("SD2_SPAWN_ONLY: shim only, no breakpoints; resuming + observing");
+            resume(state);
+            diag_wait_bp3(state, 0);
+            crate::log::msg("SD2_SPAWN_ONLY: done observing");
+            return;
+        }
+
         let (ep_base, proc_ep, bp1) = setup_ep_stub(state, 0x4A, 0xBA, 0xE0B);
         crate::log::hex("ep_base", ep_base);
         crate::log::hex("proc_ep_va", proc_ep);
@@ -103,8 +115,11 @@ pub fn inject_sd230(state: &Arc<Mutex<State>>) {
         resume(state);
         crate::log::msg("waiting for BP1 (safedisc_base in EAX)");
 
-        // Stage 1: safedisc_base from EAX
-        if !wait_for_eip(state, bp1) {
+        // Stage 1: safedisc_base from EAX.
+        // 1ms poll (not 100ms): the EB FE breakpoint is a busy-loop, so the target
+        // spins until our next poll restores it. A ~100ms stall trips SD 2.30.033's
+        // timing anti-debug ("debugger detected"); 1ms keeps the stall ~100x shorter.
+        if !wait_for_eip_1ms(state, bp1) {
             crate::log::msg("BP1 timeout (target never reached loader)");
             return;
         }
@@ -130,14 +145,34 @@ pub fn inject_sd230(state: &Arc<Mutex<State>>) {
             base
         };
 
+        // Late secdrv-hook install at BP1: search for the window between SafeDisc's
+        // anti-debug check (passed by BP2-install => it's before BP2) and the parent's
+        // secdrv probe (failed by BP2-install => also before BP2). BP1 is earlier.
+        if std::env::var("SD2_LATE_HOOK_BP1").is_ok() {
+            let hp = state.lock().process_info as usize
+                as windows_sys::Win32::Foundation::HANDLE;
+            crate::secdrv_shim::install(hp, true);
+            crate::log::msg("SD2_LATE_HOOK_BP1: installed full secdrv shim in parent at BP1");
+        }
+
         // Stage 2: safedisc_keys_va from EAX
         let bp2 = state.lock().cur_bp_va;
         crate::log::msg("waiting for BP2 (safedisc_keys_va in EAX)");
-        if !wait_for_eip(state, bp2) {
+        if !wait_for_eip_1ms(state, bp2) {   // 1ms poll: minimize EB FE busy-loop stall (anti-debug)
             crate::log::msg("BP2 timeout");
             return;
         }
         crate::log::msg("BP2 hit");
+        // Late secdrv-hook install: SafeDiscShim's drvmgt.dll hooks CreateFileA/
+        // NtDeviceIoControlFile from Setup(), which SafeDisc calls AFTER its anti-debug
+        // check. Installing them at spawn (before the check) is what gets detected.
+        // So install the full secdrv shim in the PARENT here, after BP2.
+        if std::env::var("SD2_LATE_HOOK").is_ok() {
+            let hp = state.lock().process_info as usize
+                as windows_sys::Win32::Foundation::HANDLE;
+            crate::secdrv_shim::install(hp, true);
+            crate::log::msg("SD2_LATE_HOOK: installed full secdrv shim in parent at BP2");
+        }
         let keys_va = {
             let mut st = state.lock();
             let raw_eax = st.ctx_eax;
@@ -153,8 +188,10 @@ pub fn inject_sd230(state: &Arc<Mutex<State>>) {
             st.patches_write_u32(L_0040F467_OFF, addr);
             let bp3 = kva.wrapping_add(0xE7E0);
             crate::log::hex("stub dest addr (keys+0xE7E0)", bp3);
-            // Write 15-byte patch to bp3
-            write_proc(&st, bp3, st.patches[L_0040F466_OFF..].as_ptr(), 0x0F);
+            // Write 15-byte patch to bp3 (skip for the SD2_NO_BP3 isolation test).
+            if std::env::var("SD2_NO_BP3").is_err() {
+                write_proc(&st, bp3, st.patches[L_0040F466_OFF..].as_ptr(), 0x0F);
+            }
             write_proc_st(&st, bp2, &st.patches[L_0040F400_OFF..L_0040F400_OFF + 2]);
             // Read back stub to verify
             let mut verify = [0u8; 0x10];
@@ -165,10 +202,40 @@ pub fn inject_sd230(state: &Arc<Mutex<State>>) {
             kva
         };
 
+        // SD2_NO_BP3 isolation test (path #2): revert our lingering code writes
+        // (proc_ep EB FE; the BP3 stub was already skipped above) and just trace
+        // where the target goes. If the anti-tamper now passes (target runs on past
+        // the win32u-spam window instead of dying), our code writes were the trigger.
+        if std::env::var("SD2_NO_BP3").is_ok() {
+            {
+                let st = state.lock();
+                let o = [st.api_struct[0xB9], st.api_struct[0xBA]]; // original proc_ep bytes
+                write_proc_st(&st, proc_ep, &o);
+            }
+            crate::log::msg("SD2_NO_BP3: reverted proc_ep, skipped BP3 stub; tracing target");
+            diag_wait_bp3(state, 0); // bp3=0 never matches -> pure trajectory trace (~10s)
+            // If it survived the anti-tamper, the loader should have decrypted .text
+            // in memory. Snapshot it and XOR against the on-disk encrypted bytes.
+            crate::dump::set_flag_dump_text(true);
+            crate::dump::dump_decrypted_text(state);
+            crate::log::msg("SD2_NO_BP3: dumped decrypted .text for verification");
+            return;
+        }
+
+        // --dump-sd: snapshot the decrypted loader at BP2 (anti-tamper builds never
+        // reach BP3) for offline analysis of the checksum / debugger-dialog code,
+        // then abort without leaving the BP3 stub in place.
+        if crate::dump::enabled() {
+            crate::dump::dump_at_bp3(state);
+            crate::log::msg("dumped loader at BP2 (--dump-sd); aborting before BP3 stub");
+            return;
+        }
+
         // Stage 3: read key material
         let bp3 = state.lock().cur_bp_va;
         crate::log::msg("waiting for BP3 (keys init done)");
-        if !wait_for_eip(state, bp3) {
+        if std::env::var("SD2_DIAG_BP3").is_ok() { diag_wait_bp3(state, bp3); return; }
+        if !wait_for_eip_1ms(state, bp3) {   // 1ms poll: minimize EB FE busy-loop stall (anti-debug)
             crate::log::msg("BP3 timeout -- target keys-init code did not reach stub");
             // Capture current target EIP for diagnostic
             {
@@ -180,6 +247,21 @@ pub fn inject_sd230(state: &Arc<Mutex<State>>) {
                 if GetThreadContext(h_thread, &mut ctx) != 0 {
                     crate::log::hex("current EIP at timeout", ctx.Eip);
                     crate::log::hex("current EAX at timeout", ctx.Eax);
+                    // Name the module backing EIP so we can tell a wait (ntdll) from
+                    // a modal dialog pump (user32/win32u).
+                    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+                    let h_proc = state.lock().process_info as usize as HANDLE;
+                    let k32 = GetModuleHandleA(c"kernel32.dll".as_ptr() as _);
+                    if let Some(g) = GetProcAddress(k32, c"K32GetMappedFileNameA".as_ptr() as _) {
+                        type GmfnFn = unsafe extern "system" fn(HANDLE, *const std::ffi::c_void, *mut u8, u32) -> u32;
+                        let f: GmfnFn = std::mem::transmute(g);
+                        let mut buf = [0u8; 260];
+                        let n = f(h_proc, ctx.Eip as *const std::ffi::c_void, buf.as_mut_ptr(), 260);
+                        if n > 0 {
+                            crate::log::msg(&format!("EIP module: {}",
+                                String::from_utf8_lossy(&buf[..n as usize])));
+                        }
+                    }
                 }
             }
             return;
@@ -1280,6 +1362,57 @@ unsafe fn do_finalize_sd260(state: &Arc<Mutex<State>>, sd_base: u32, proc_ep: u3
         );
         drop(st);
         crate::inject::rebuild_exe_g(state);
+    }
+}
+
+// Diagnostic: poll the target EIP through the BP2->BP3 window, logging module
+// transitions, until BP3 is reached or the process dies. Reveals whether the
+// target enters user32 (the "debugger detected" MessageBox), calls ExitProcess,
+// or stays in the loader. Enabled with SD2_DIAG_BP3.
+unsafe fn diag_wait_bp3(state: &Arc<Mutex<State>>, bp3: u32) {
+    use windows_sys::Win32::System::Diagnostics::Debug::{GetThreadContext, CONTEXT};
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+    use windows_sys::Win32::System::Threading::Sleep;
+
+    let (h_thread, h_proc) = {
+        let st = state.lock();
+        (st.l_004105b4 as usize as HANDLE, st.process_info as usize as HANDLE)
+    };
+    let k32 = GetModuleHandleA(c"kernel32.dll".as_ptr() as _);
+    let gmfn = GetProcAddress(k32, c"K32GetMappedFileNameA".as_ptr() as _);
+    type GmfnFn = unsafe extern "system" fn(HANDLE, *const std::ffi::c_void, *mut u8, u32) -> u32;
+    let modname = |va: u32| -> String {
+        if let Some(g) = gmfn {
+            let f: GmfnFn = std::mem::transmute(g);
+            let mut buf = [0u8; 260];
+            let n = f(h_proc, va as *const std::ffi::c_void, buf.as_mut_ptr(), 260);
+            if n > 0 {
+                let s = String::from_utf8_lossy(&buf[..n as usize]);
+                return s.rsplit(['\\','/']).next().unwrap_or("").to_string();
+            }
+        }
+        String::from("?")
+    };
+
+    let mut last_mod = String::new();
+    let mut polls = 0u32;
+    loop {
+        let mut ctx: CONTEXT = std::mem::zeroed();
+        ctx.ContextFlags = crate::proc_ctrl::CONTEXT_FLAGS;
+        if GetThreadContext(h_thread, &mut ctx) == 0 {
+            crate::log::msg(&format!("diag: process DIED after {} polls; last module={}", polls, last_mod));
+            return;
+        }
+        if ctx.Eip == bp3 { crate::log::msg("diag: BP3 reached!"); return; }
+        let m = modname(ctx.Eip);
+        if m != last_mod {
+            crate::log::msg(&format!("diag: EIP {:#010x} entered module [{}] eax={:#x}", ctx.Eip, m, ctx.Eax));
+            last_mod = m;
+        }
+        polls += 1;
+        if polls > 600 { crate::log::msg("diag: 600 polls elapsed, stopping"); return; }
+        Sleep(15);
     }
 }
 
