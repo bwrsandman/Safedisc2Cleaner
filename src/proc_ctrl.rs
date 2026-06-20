@@ -121,7 +121,10 @@ pub fn spawn_target(state: &Arc<Mutex<State>>) -> bool {
     // directly into the target (see secdrv_shim.rs). Off unless SD2_SHIM_BLOB is set,
     // so the working DLL path (SD2_SHIM_DLL) above is unaffected.
     if std::env::var("SD2_SHIM_BLOB").is_ok() {
-        unsafe { crate::secdrv_shim::install(pi.hProcess); }
+        // Parent gets CreateProcess-only hooks (full=false): enough to catch+suspend
+        // the SafeDisc cleanup child, without the secdrv hooks the main-exe anti-debug
+        // detects. poll_child() then installs the FULL secdrv shim into the child.
+        unsafe { crate::secdrv_shim::install(pi.hProcess, false); }
     }
     unsafe { set_status_text(c"Gathering information...") };
     true
@@ -250,12 +253,25 @@ pub fn write_proc_st(st: &State, va: u32, src: &[u8]) -> bool {
     unsafe { write_proc(st, va, src.as_ptr(), src.len()) }
 }
 
+// Handle-based write (for the OEP stepper, which juggles several process handles).
+pub unsafe fn write_proc_h(process_h: u32, va: u32, src: &[u8]) -> bool {
+    WriteProcessMemory(
+        process_h as usize as HANDLE,
+        va as *const _,
+        src.as_ptr() as *const _,
+        src.len(),
+        std::ptr::null_mut(),
+    ) != 0
+}
+
 // Poll GetThreadContext until EIP == target_va, with 100ms sleeps.
 // Returns false on GetThreadContext failure or timeout (30s -- target hung).
 // ExitProcess from on_close kills the worker; no cancel flag needed.
 pub fn wait_for_eip(state: &Arc<Mutex<State>>, target_va: u32) -> bool {
     const MAX_ITERS: u32 = 300; // 300 * 100ms = 30s
     for _ in 0..MAX_ITERS {
+        // Adopt any SafeDisc-spawned child the blob shim forced suspended.
+        unsafe { crate::secdrv_shim::poll_child(); }
         let h_thread = state.lock().l_004105b4 as usize as HANDLE;
         let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
         ctx.ContextFlags = CONTEXT_FLAGS;
